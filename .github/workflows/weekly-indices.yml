@@ -1,0 +1,56 @@
+# 매주 KB·한국부동산원 주간 아파트 지수를 GitHub 서버에서 자동 갱신 (PC가 꺼져 있어도 동작)
+name: weekly-indices
+
+on:
+  schedule:
+    - cron: "30 0 * * 5"   # 매주 금요일 09:30 (한국시간) - 부동산원은 목요일 발표
+    - cron: "30 0 * * 6"   # 매주 토요일 09:30 (한국시간) - KB는 금요일 발표
+  workflow_dispatch: {}    # 필요할 때 직접 실행
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weekly-indices
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 필요한 프로그램 설치
+        run: pip install openpyxl truststore
+
+      - name: KB 주간 지수 갱신
+        env:
+          APT_SITE: ${{ github.workspace }}
+          KB_DIR: /tmp/kb
+        run: python scripts/kb_weekly.py --force --no-push
+        continue-on-error: true
+
+      - name: 한국부동산원 주간 지수 갱신
+        env:
+          APT_SITE: ${{ github.workspace }}
+          REB_KEY: ${{ secrets.REB_KEY }}
+        run: python scripts/reb_weekly.py --no-push
+        continue-on-error: true
+
+      - name: 바뀐 내용 올리기
+        run: |
+          git config user.name "apt-data-bot"
+          git config user.email "apt-data-bot@users.noreply.github.com"
+          git add indices/
+          if git diff --cached --quiet; then
+            echo "바뀐 내용 없음"
+          else
+            git commit -m "주간 지수 자동 갱신 ($(date -u +%Y-%m-%d))"
+            git pull --rebase
+            git push
+          fi
