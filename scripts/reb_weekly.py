@@ -96,22 +96,35 @@ def main():
     regions_meta = [r for r in call("SttsApiTblItm", STATBL_ID=TABLES["sale"], pSize=500) if r["ITM_TAG"] == "분류"]
     start = date.today() - timedelta(weeks=160)
     start_wk = f"{start.isocalendar()[0]}{start.isocalendar()[1]:02d}"
+    # 지역을 지정하지 않고 기간 전체를 1,000줄씩 한꺼번에 받기 (지역별로 따로 요청하는 것보다 요청 수가 훨씬 적음)
+    by_cls = {}
+    for kind, tbl in TABLES.items():
+        page = 1
+        while True:
+            t0 = time.time()
+            rows = call("SttsApiTblData", STATBL_ID=tbl, DTACYCLE_CD="WK", ITM_ID=10001,
+                        START_WRTTIME=start_wk, pIndex=page, pSize=1000)
+            print(f"  {kind} {page}쪽: {len(rows)}줄 ({time.time() - t0:.1f}초)", flush=True)
+            for r in rows:
+                if r.get("DTA_VAL") is None:
+                    continue
+                by_cls.setdefault(r["CLS_ID"], {}).setdefault(kind, []).append(
+                    [r["WRTTIME_DESC"], round(float(r["DTA_VAL"]), 3)])
+            if len(rows) < 1000:
+                break
+            page += 1
+            time.sleep(0.2)
+
     regions = {}
-    for i, m in enumerate(regions_meta, 1):
+    for m in regions_meta:
         full = m["ITM_FULLNM"]
-        key = match(full)
+        data = by_cls.get(m["ITM_ID"], {})
+        if "sale" not in data:
+            continue
         entry = {"name": full.replace(">", " ")}
-        for kind, tbl in TABLES.items():
-            rows = call("SttsApiTblData", STATBL_ID=tbl, DTACYCLE_CD="WK", CLS_ID=m["ITM_ID"], ITM_ID=10001,
-                        START_WRTTIME=start_wk, pSize=500)
-            series = sorted([[r["WRTTIME_DESC"], round(float(r["DTA_VAL"]), 3)] for r in rows if r.get("DTA_VAL") is not None])
-            if series:
-                entry[kind] = series
-        if "sale" in entry:
-            regions[key or f"name:{entry['name']}"] = entry
-        if i % 40 == 0:
-            print(f"  {i}/{len(regions_meta)}")
-        time.sleep(0.05)
+        for kind, series in data.items():
+            entry[kind] = sorted(series)
+        regions[match(full) or f"name:{entry['name']}"] = entry
 
     last = max((r["sale"][-1][0] for r in regions.values() if r.get("sale")), default="")
     OUT.parent.mkdir(parents=True, exist_ok=True)
