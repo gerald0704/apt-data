@@ -1,13 +1,19 @@
 # 매일 실거래(매매·전월세)·건축물대장·공시가격을 GitHub 서버에서 이어받기 (PC가 꺼져 있어도 동작)
+# 서울·경기는 10년치, 나머지는 3년치 (state/config.json 의 ten_year_prefixes)
 name: daily-collect
 
 on:
   schedule:
     - cron: "10 15 * * *"   # 매일 00:10 (한국시간) - 공공데이터 하루 한도가 자정에 초기화된 직후
+    - cron: "31 11 3 12 *"  # 2026-12-03 20:31 (한국시간) - 서울·경기 10년치 수집 시작 (자정 한도 초기화까지 기다렸다가 시작)
   workflow_dispatch:
     inputs:
       steps:
         description: "실행할 단계 (collect building official index, 빈칸이면 전부)"
+        required: false
+        default: ""
+      only:
+        description: "실거래 수집을 이 시도만 (예: 11,41). 빈칸이면 전체"
         required: false
         default: ""
 
@@ -21,7 +27,9 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 355
+    env:
+      TEN_YEAR_RUN: ${{ github.event.schedule == '31 11 3 12 *' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -35,10 +43,18 @@ jobs:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           KAKAO_KEY: ${{ secrets.KAKAO_KEY }}
           VWORLD_KEY: ${{ secrets.VWORLD_KEY }}
-          COLLECT_MINUTES: "150"
+          # 20:31 서울·경기 10년치 실행: 실거래만, 한도 초기화(자정)까지 기다렸다가 최대 5시간 30분 수집
+          ONLY_PREFIXES: ${{ env.TEN_YEAR_RUN == 'true' && '11,41' || github.event.inputs.only }}
+          WAIT_FOR_QUOTA: ${{ env.TEN_YEAR_RUN == 'true' && '1' || '0' }}
+          COLLECT_MINUTES: ${{ env.TEN_YEAR_RUN == 'true' && '330' || '150' }}
           BUILDING_MINUTES: "80"
           OFFICIAL_MINUTES: "80"
-        run: python -u scripts/cloud_pipeline.py ${{ github.event.inputs.steps }}
+        run: |
+          if [ "$TEN_YEAR_RUN" = "true" ]; then
+            python -u scripts/cloud_pipeline.py collect index
+          else
+            python -u scripts/cloud_pipeline.py ${{ github.event.inputs.steps }}
+          fi
 
       - name: 결과 올리기
         if: always()

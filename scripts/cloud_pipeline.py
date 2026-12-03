@@ -64,6 +64,30 @@ def three_year_months():
 MONTHS = three_year_months()
 PROGRESS = STATE / "progress.json"
 
+# 10년치를 받을 시도 (시군구 코드 앞 2자리). 11=서울, 41=경기. state/config.json 의 ten_year_prefixes 로 바꿀 수 있음
+CONFIG = STATE / "config.json"
+
+
+def ten_year_prefixes():
+    cfg = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+    return tuple(cfg.get("ten_year_prefixes", ["11", "41"]))
+
+
+def months_for(code):
+    """시군구별 수집 기간: 10년치 대상이면 120개월, 아니면 36개월 (모두 지난달까지)"""
+    if code[:2] in ten_year_prefixes():
+        last = date.today().replace(day=1) - timedelta(days=1)
+        total = last.year * 12 + last.month - 1 - 119
+        return list(ct.month_range(f"{total // 12}{total % 12 + 1:02d}", last.strftime("%Y%m")))
+    return MONTHS
+
+
+def needs_work(code, p):
+    """아직 끝나지 않은 시군구: 전월세까지 안 끝났거나, 10년치 대상인데 아직 3년치뿐"""
+    if not p.get("rent"):
+        return True
+    return p.get("months", 36) < len(months_for(code))
+
 
 def minutes(name, default):
     return float(os.environ.get(name, default)) * 60
@@ -83,11 +107,11 @@ def log(*a):
 
 # ---------------------------------------------------------------- 1) 실거래 수집
 
-def fetch_kind(sgg, kind, key):
-    """한 시군구의 3년치 매매 또는 전월세를 RAW 에 저장. 한도 초과면 ApiError"""
+def fetch_kind(sgg, kind, key, months):
+    """한 시군구의 매매 또는 전월세를 RAW 에 저장 (기간: months). 한도 초과면 ApiError"""
     out = RAW / f"{sgg['code']}_{kind}.jsonl"
     with open(out, "w", encoding="utf-8") as f:
-        for ymd in MONTHS:
+        for ymd in months:
             for row in ct.fetch_month(ct.APIS[kind], key, sgg["code"], ymd):
                 f.write(json.dumps(ct.normalize(row, kind, sgg), ensure_ascii=False) + "\n")
             time.sleep(0.05)
@@ -101,20 +125,32 @@ def step_collect():
         log("[건너뜀] DATA_GO_KR_KEY 없음")
         return 0
     progress = load(PROGRESS, {})
+    only = [p for p in os.environ.get("ONLY_PREFIXES", "").split(",") if p]
     targets = [s for s in ct.load_sigungu()
-               if s["code"] not in bs.EXCLUDE_SGG and not (progress.get(s["code"], {}).get("rent"))]
-    log(f"[실거래] 남은 시군구 {len(targets)}곳 (기간 {MONTHS[0]}~{MONTHS[-1]})")
+               if s["code"] not in bs.EXCLUDE_SGG and needs_work(s["code"], progress.get(s["code"], {}))
+               and (not only or s["code"][:2] in only)]
+    # 3년치가 아직 안 끝난 지역을 먼저, 그다음 10년치로 늘리는 지역
+    targets.sort(key=lambda s: (bool(progress.get(s["code"], {}).get("rent")), s["code"]))
+    log(f"[실거래] 남은 시군구 {len(targets)}곳 (3년치 기간 {MONTHS[0]}~{MONTHS[-1]}, "
+        f"10년치 대상 시도 {','.join(ten_year_prefixes())})")
 
     # 상세 자료 API 사용 가능 여부 확인 (안 되면 기본 매매 API)
-    try:
-        ct.fetch_month(ct.APIS["매매"], key, "11680", MONTHS[-1])
-    except ct.ApiError as e:
-        if "NOT_REGISTERED" in str(e):
-            ct.APIS["매매"] = ct.TRADE_BASIC
-        elif "LIMITED" in str(e) or "429" in str(e):
-            log("[실거래] 오늘 호출 한도 소진 - 내일 이어서")
-            return 0
-        else:
+    # WAIT_FOR_QUOTA=1 이면 하루 한도가 다 찼을 때 자정(한도 초기화)까지 기다렸다가 시작
+    while True:
+        try:
+            ct.fetch_month(ct.APIS["매매"], key, "11680", MONTHS[-1])
+            break
+        except ct.ApiError as e:
+            if "NOT_REGISTERED" in str(e):
+                ct.APIS["매매"] = ct.TRADE_BASIC
+                break
+            if "LIMITED" in str(e) or "429" in str(e):
+                if os.environ.get("WAIT_FOR_QUOTA") == "1" and time.time() + 600 < deadline:
+                    log(f"[실거래] 오늘 호출 한도 소진 - 10분 뒤 다시 확인 ({time.strftime('%H:%M', time.gmtime(time.time() + 9 * 3600))} 한국시간)")
+                    time.sleep(600)
+                    continue
+                log("[실거래] 오늘 호출 한도 소진 - 내일 이어서")
+                return 0
             log(f"[실거래] API 오류: {e}")
             return 0
 
@@ -128,27 +164,32 @@ def step_collect():
             break
         for f in RAW.glob(f"{sgg['code']}_*"):
             f.unlink()
+        months = months_for(sgg["code"])
+        prev = progress.get(sgg["code"], {})
+        upgrading = bool(prev.get("rent"))  # 3년치는 이미 있고 10년치로 늘리는 중
         stop = False
         for kind in ("매매", "전월세"):
             try:
-                fetch_kind(sgg, kind, key)
+                fetch_kind(sgg, kind, key, months)
             except ct.ApiError as e:
                 log(f"[실거래] {sgg['sido']} {sgg['name']} {kind}: {str(e)[:80]}")
                 stop = True
                 break
-        if not (RAW / f"{sgg['code']}_매매.done").exists():
-            break  # 매매도 못 받았으면 오늘은 여기까지
+        sale_ok = (RAW / f"{sgg['code']}_매매.done").exists()
+        rent_ok = (RAW / f"{sgg['code']}_전월세.done").exists()
+        # 매매를 못 받았거나, 10년치로 늘리는 중인데 전월세를 못 받았으면 기존 파일을 건드리지 않고 다음 날 다시
+        if not sale_ok or (upgrading and not rent_ok):
+            break
         result = bs.build_region(sgg, kakao, None, bcache, ocache)
         if result:
             summary, details, _ = result
             save(ROOT / "regions" / f"{sgg['code']}.json", summary)
             save(ROOT / "details" / f"{sgg['code']}.json", details)
-        rent = (RAW / f"{sgg['code']}_전월세.done").exists()
-        progress[sgg["code"]] = {"sale": True, "rent": rent}
+        progress[sgg["code"]] = {"sale": True, "rent": rent_ok, "months": len(months) if rent_ok else 0}
         save(PROGRESS, progress)
         built += 1
-        log(f"[실거래] {sgg['sido']} {sgg['name']}: 단지 {len(result[0]) if result else 0}개"
-            f"{'' if rent else ' (전월세는 내일 다시)'}")
+        log(f"[실거래] {sgg['sido']} {sgg['name']}: {len(months) // 12}년치, 단지 {len(result[0]) if result else 0}개"
+            f"{'' if rent_ok else ' (전월세는 내일 다시)'}")
         if stop:
             break
     return built
@@ -264,10 +305,14 @@ def step_enrich_and_index():
         bbox = ([min(p[0] for p in pos), min(p[1] for p in pos), max(p[0] for p in pos), max(p[1] for p in pos)]
                 if pos else None)
         s0 = sgg_map.get(code, {"sido": "", "name": code})
+        p = progress.get(code, {})
         index.append({"code": code, "sido": s0["sido"], "name": s0["name"], "count": len(items),
-                      "bbox": bbox, "rent": bool(progress.get(code, {}).get("rent"))})
-    save(ROOT / "index.json", {"updated": date.today().isoformat(), "period": "최근 3년", "regions": index})
+                      "bbox": bbox, "rent": bool(p.get("rent")), "years": max(p.get("months", 36), 36) // 12})
+    save(ROOT / "index.json", {"updated": date.today().isoformat(), "period": "최근 3년 (서울·경기 10년)",
+                               "regions": index})
     done = sum(1 for p in progress.values() if p.get("rent"))
+    ten = sum(1 for c, p in progress.items() if p.get("months", 0) >= 120)
+    log(f"[목록] 10년치 완료 시군구 {ten}곳")
     log(f"[목록] 지역 {len(index)}곳, 단지 {sum(r['count'] for r in index):,}개, 매매+전월세 완료 {done}곳")
 
 
