@@ -29,7 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 355
     env:
-      TEN_YEAR_RUN: ${{ github.event.schedule == '31 11 3 12 *' }}
+      # 서울·경기 10년치 전용 실행: 20:31 예약 실행이거나, 수동 실행에서 only 를 11,41 로 준 경우
+      TEN_YEAR_RUN: ${{ github.event.schedule == '31 11 3 12 *' || github.event.inputs.only == '11,41' }}
     steps:
       - uses: actions/checkout@v4
 
