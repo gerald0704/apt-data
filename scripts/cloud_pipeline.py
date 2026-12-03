@@ -105,6 +105,37 @@ def log(*a):
     print(*a, flush=True)
 
 
+# ---------------------------------------------------------------- 중간 저장 (GitHub 에 올리기)
+# 작업이 중간에 실패·시간 초과로 끊겨도 그때까지 한 것은 남도록 15분마다 저장
+_last_checkpoint = time.time()
+
+
+def checkpoint(msg, force=False):
+    global _last_checkpoint
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    if not force and time.time() - _last_checkpoint < 15 * 60:
+        return
+    _last_checkpoint = time.time()
+    import subprocess
+
+    def git(*a):
+        return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True)
+
+    git("add", "regions", "details", "index.json", "state")
+    if git("diff", "--cached", "--quiet").returncode == 0:
+        return
+    git("commit", "-q", "-m", f"중간 저장: {msg}")
+    for _ in range(3):
+        # 다른 작업(주간 지수 등)이 먼저 올렸으면 받아 와서 합침. 같은 파일이 겹치면 이 작업의 최신 내용을 우선
+        git("pull", "-q", "--rebase", "-X", "theirs")
+        if git("push", "-q").returncode == 0:
+            log(f"[저장] {msg}")
+            return
+        time.sleep(5)
+    log("[저장] 중간 저장 실패 - 다음에 다시 시도")
+
+
 # ---------------------------------------------------------------- 1) 실거래 수집
 
 def fetch_kind(sgg, kind, key, months):
@@ -190,6 +221,7 @@ def step_collect():
         built += 1
         log(f"[실거래] {sgg['sido']} {sgg['name']}: {len(months) // 12}년치, 단지 {len(result[0]) if result else 0}개"
             f"{'' if rent_ok else ' (전월세는 내일 다시)'}")
+        checkpoint(f"실거래 {sgg['sido']} {sgg['name']}")
         if stop:
             break
     return built
@@ -229,6 +261,7 @@ def step_building():
             cache[ck(c)] = None
         if n % 200 == 0:
             save(bi.CACHE_FILE, cache)
+            checkpoint(f"건축물대장 {n}개")
         time.sleep(0.03)
     save(bi.CACHE_FILE, cache)
     log(f"[건축물대장] 이번에 {n}개 조회")
@@ -264,6 +297,7 @@ def step_official():
             n += 1
             if n % 100 == 0:
                 save(op.CACHE, cache)
+                checkpoint(f"공시가격 {n}개")
             time.sleep(0.03)
     except op.StopAll as e:
         log(f"[공시가격] 중단: {e}")
@@ -316,8 +350,29 @@ def step_enrich_and_index():
     log(f"[목록] 지역 {len(index)}곳, 단지 {sum(r['count'] for r in index):,}개, 매매+전월세 완료 {done}곳")
 
 
+def step_diag():
+    """GitHub 서버에서 각 API 에 접속되는지 한 번씩 시험 (키는 출력하지 않음)"""
+    import urllib.request
+    tests = {
+        "공공데이터(매매)": ct.APIS["매매"] + "?serviceKey=x&LAWD_CD=11680&DEAL_YMD=202611&numOfRows=1",
+        "브이월드": "https://api.vworld.kr/ned/data/getApartHousingPriceAttr?key=x&pnu=1168010600103160000&stdrYear=2026&format=json&numOfRows=1",
+        "카카오": "https://dapi.kakao.com/v2/local/search/address.json?query=x",
+    }
+    for name, url in tests.items():
+        t0 = time.time()
+        try:
+            with urllib.request.urlopen(url, timeout=20) as r:
+                log(f"[진단] {name}: HTTP {r.status} ({time.time() - t0:.1f}초)")
+        except urllib.error.HTTPError as e:
+            log(f"[진단] {name}: HTTP {e.code} 응답 (접속은 됨, {time.time() - t0:.1f}초)")
+        except Exception as e:
+            log(f"[진단] {name}: 접속 실패 {type(e).__name__}: {str(e)[:120]} ({time.time() - t0:.1f}초)")
+
+
 if __name__ == "__main__":
     only = sys.argv[1:] or ["collect", "building", "official", "index"]
+    if "diag" in only:
+        step_diag()
     if "collect" in only:
         step_collect()
     if "building" in only:
@@ -326,3 +381,4 @@ if __name__ == "__main__":
         step_official()
     if "index" in only:
         step_enrich_and_index()
+    checkpoint("작업 끝", force=True)

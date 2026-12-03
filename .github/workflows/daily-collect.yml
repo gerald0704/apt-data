@@ -5,12 +5,10 @@ name: daily-collect
 on:
   schedule:
     - cron: "10 15 * * *"   # 매일 00:10 (한국시간) - 공공데이터 하루 한도가 자정에 초기화된 직후
-    - cron: "31 11 3 12 *"  # 2026-12-03 20:31 (한국시간) - 서울·경기 10년치 수집 시작 (자정 한도 초기화까지 기다렸다가 시작)
-    - cron: "15 12 3 12 *"  # 2026-12-03 21:15 (한국시간) - 예비 실행 (20:31 예약이 늦거나 건너뛰어도 시작되도록. 이미 받은 지역은 건너뜀)
   workflow_dispatch:
     inputs:
       steps:
-        description: "실행할 단계 (collect building official index, 빈칸이면 전부)"
+        description: "실행할 단계 (collect building official index diag, 빈칸이면 전부)"
         required: false
         default: ""
       only:
@@ -29,45 +27,41 @@ jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 355
-    env:
-      # 서울·경기 10년치 전용 실행: 20:31·21:15 예약 실행이거나, 수동 실행에서 only 를 11,41 로 준 경우
-      TEN_YEAR_RUN: ${{ github.event.schedule == '31 11 3 12 *' || github.event.schedule == '15 12 3 12 *' || github.event.inputs.only == '11,41' }}
     steps:
+      # 예약 시점이 아니라 '지금' 최신 상태로 시작 (앞선 작업의 결과를 이어받기 위해)
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: 수집·조회 (단계별 시간 제한, 한도에 걸리면 내일 이어서)
+      - name: 저장용 설정
+        run: |
+          git config user.name "apt-data-bot"
+          git config user.email "apt-data-bot@users.noreply.github.com"
+
+      - name: 수집·조회 (단계별 시간 제한, 15분마다 중간 저장, 한도에 걸리면 내일 이어서)
         env:
           APT_SITE: ${{ github.workspace }}
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           KAKAO_KEY: ${{ secrets.KAKAO_KEY }}
           VWORLD_KEY: ${{ secrets.VWORLD_KEY }}
-          # 20:31 서울·경기 10년치 실행: 실거래만, 한도 초기화(자정)까지 기다렸다가 최대 5시간 30분 수집
-          ONLY_PREFIXES: ${{ env.TEN_YEAR_RUN == 'true' && '11,41' || github.event.inputs.only }}
-          WAIT_FOR_QUOTA: ${{ env.TEN_YEAR_RUN == 'true' && '1' || '0' }}
-          COLLECT_MINUTES: ${{ env.TEN_YEAR_RUN == 'true' && '330' || '150' }}
-          BUILDING_MINUTES: "80"
-          OFFICIAL_MINUTES: "80"
-        run: |
-          if [ "$TEN_YEAR_RUN" = "true" ]; then
-            python -u scripts/cloud_pipeline.py collect index
-          else
-            python -u scripts/cloud_pipeline.py ${{ github.event.inputs.steps }}
-          fi
+          ONLY_PREFIXES: ${{ github.event.inputs.only }}
+          COLLECT_MINUTES: "180"
+          BUILDING_MINUTES: "90"
+          OFFICIAL_MINUTES: "60"
+        run: python -u scripts/cloud_pipeline.py ${{ github.event.inputs.steps }}
 
       - name: 결과 올리기
         if: always()
         run: |
-          git config user.name "apt-data-bot"
-          git config user.email "apt-data-bot@users.noreply.github.com"
           git add regions details index.json state
           if git diff --cached --quiet; then
             echo "바뀐 내용 없음"
           else
             git commit -m "매일 수집 자동 갱신 ($(date -u +%Y-%m-%d))"
-            git pull --rebase
+            git pull --rebase -X theirs
             git push
           fi
