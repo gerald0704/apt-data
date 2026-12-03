@@ -1,0 +1,746 @@
+{
+"11110": {
+"sale": true,
+"rent": true
+},
+"11140": {
+"sale": true,
+"rent": true
+},
+"11170": {
+"sale": true,
+"rent": true
+},
+"11200": {
+"sale": true,
+"rent": true
+},
+"11215": {
+"sale": true,
+"rent": true
+},
+"11230": {
+"sale": true,
+"rent": true
+},
+"11260": {
+"sale": true,
+"rent": true
+},
+"11290": {
+"sale": true,
+"rent": true
+},
+"11305": {
+"sale": true,
+"rent": true
+},
+"11320": {
+"sale": true,
+"rent": true
+},
+"11350": {
+"sale": true,
+"rent": true
+},
+"11380": {
+"sale": true,
+"rent": true
+},
+"11410": {
+"sale": true,
+"rent": true
+},
+"11440": {
+"sale": true,
+"rent": true
+},
+"11470": {
+"sale": true,
+"rent": true
+},
+"11500": {
+"sale": true,
+"rent": true
+},
+"11530": {
+"sale": true,
+"rent": true
+},
+"11545": {
+"sale": true,
+"rent": true
+},
+"11560": {
+"sale": true,
+"rent": true
+},
+"11590": {
+"sale": true,
+"rent": true
+},
+"11620": {
+"sale": true,
+"rent": true
+},
+"11650": {
+"sale": true,
+"rent": true
+},
+"11680": {
+"sale": true,
+"rent": true
+},
+"11710": {
+"sale": true,
+"rent": true
+},
+"11740": {
+"sale": true,
+"rent": true
+},
+"26110": {
+"sale": true,
+"rent": true
+},
+"26140": {
+"sale": true,
+"rent": true
+},
+"26170": {
+"sale": true,
+"rent": true
+},
+"26200": {
+"sale": true,
+"rent": true
+},
+"26230": {
+"sale": true,
+"rent": true
+},
+"26260": {
+"sale": true,
+"rent": true
+},
+"26290": {
+"sale": true,
+"rent": true
+},
+"26320": {
+"sale": true,
+"rent": true
+},
+"26350": {
+"sale": true,
+"rent": true
+},
+"26380": {
+"sale": true,
+"rent": true
+},
+"26410": {
+"sale": true,
+"rent": true
+},
+"26440": {
+"sale": true,
+"rent": true
+},
+"26470": {
+"sale": true,
+"rent": true
+},
+"26500": {
+"sale": true,
+"rent": true
+},
+"26530": {
+"sale": true,
+"rent": true
+},
+"26710": {
+"sale": true,
+"rent": true
+},
+"27110": {
+"sale": true,
+"rent": true
+},
+"27140": {
+"sale": true,
+"rent": true
+},
+"27170": {
+"sale": true,
+"rent": true
+},
+"27200": {
+"sale": true,
+"rent": true
+},
+"27230": {
+"sale": true,
+"rent": true
+},
+"27260": {
+"sale": true,
+"rent": true
+},
+"27290": {
+"sale": true,
+"rent": true
+},
+"27710": {
+"sale": true,
+"rent": true
+},
+"27720": {
+"sale": true,
+"rent": true
+},
+"28177": {
+"sale": true,
+"rent": true
+},
+"28185": {
+"sale": true,
+"rent": true
+},
+"28200": {
+"sale": true,
+"rent": true
+},
+"28237": {
+"sale": true,
+"rent": true
+},
+"28245": {
+"sale": true,
+"rent": true
+},
+"28710": {
+"sale": true,
+"rent": true
+},
+"30110": {
+"sale": true,
+"rent": true
+},
+"30140": {
+"sale": true,
+"rent": true
+},
+"30170": {
+"sale": true,
+"rent": true
+},
+"30200": {
+"sale": true,
+"rent": true
+},
+"30230": {
+"sale": true,
+"rent": true
+},
+"31110": {
+"sale": true,
+"rent": true
+},
+"31140": {
+"sale": true,
+"rent": true
+},
+"31170": {
+"sale": true,
+"rent": true
+},
+"31200": {
+"sale": true,
+"rent": true
+},
+"31710": {
+"sale": true,
+"rent": true
+},
+"36110": {
+"sale": true,
+"rent": true
+},
+"41111": {
+"sale": true,
+"rent": true
+},
+"41113": {
+"sale": true,
+"rent": true
+},
+"41115": {
+"sale": true,
+"rent": true
+},
+"41117": {
+"sale": true,
+"rent": true
+},
+"41131": {
+"sale": true,
+"rent": true
+},
+"41133": {
+"sale": true,
+"rent": true
+},
+"41135": {
+"sale": true,
+"rent": true
+},
+"41150": {
+"sale": true,
+"rent": true
+},
+"41171": {
+"sale": true,
+"rent": true
+},
+"41173": {
+"sale": true,
+"rent": true
+},
+"41192": {
+"sale": true,
+"rent": true
+},
+"41194": {
+"sale": true,
+"rent": true
+},
+"41196": {
+"sale": true,
+"rent": true
+},
+"41210": {
+"sale": true,
+"rent": true
+},
+"41220": {
+"sale": true,
+"rent": true
+},
+"41250": {
+"sale": true,
+"rent": true
+},
+"41271": {
+"sale": true,
+"rent": true
+},
+"41273": {
+"sale": true,
+"rent": true
+},
+"41281": {
+"sale": true,
+"rent": true
+},
+"41285": {
+"sale": true,
+"rent": true
+},
+"41287": {
+"sale": true,
+"rent": true
+},
+"41290": {
+"sale": true,
+"rent": true
+},
+"41310": {
+"sale": true,
+"rent": true
+},
+"41360": {
+"sale": true,
+"rent": true
+},
+"41370": {
+"sale": true,
+"rent": true
+},
+"41390": {
+"sale": true,
+"rent": true
+},
+"41410": {
+"sale": true,
+"rent": true
+},
+"41430": {
+"sale": true,
+"rent": true
+},
+"41450": {
+"sale": true,
+"rent": true
+},
+"41461": {
+"sale": true,
+"rent": true
+},
+"41463": {
+"sale": true,
+"rent": true
+},
+"41465": {
+"sale": true,
+"rent": true
+},
+"41480": {
+"sale": true,
+"rent": true
+},
+"41500": {
+"sale": true,
+"rent": true
+},
+"41550": {
+"sale": true,
+"rent": true
+},
+"41570": {
+"sale": true,
+"rent": true
+},
+"41610": {
+"sale": true,
+"rent": true
+},
+"41630": {
+"sale": true,
+"rent": true
+},
+"41650": {
+"sale": true,
+"rent": true
+},
+"41670": {
+"sale": true,
+"rent": true
+},
+"41800": {
+"sale": true,
+"rent": true
+},
+"41820": {
+"sale": true,
+"rent": true
+},
+"41830": {
+"sale": true,
+"rent": true
+},
+"43111": {
+"sale": true,
+"rent": true
+},
+"43112": {
+"sale": true,
+"rent": true
+},
+"43113": {
+"sale": true,
+"rent": true
+},
+"43114": {
+"sale": true,
+"rent": true
+},
+"43130": {
+"sale": true,
+"rent": true
+},
+"43150": {
+"sale": true,
+"rent": true
+},
+"43720": {
+"sale": true,
+"rent": true
+},
+"43730": {
+"sale": true,
+"rent": true
+},
+"43740": {
+"sale": true,
+"rent": true
+},
+"43745": {
+"sale": true,
+"rent": true
+},
+"43750": {
+"sale": true,
+"rent": true
+},
+"43760": {
+"sale": true,
+"rent": true
+},
+"43770": {
+"sale": true,
+"rent": true
+},
+"43800": {
+"sale": true,
+"rent": true
+},
+"44131": {
+"sale": true,
+"rent": true
+},
+"44133": {
+"sale": true,
+"rent": true
+},
+"44150": {
+"sale": true,
+"rent": true
+},
+"44180": {
+"sale": true,
+"rent": true
+},
+"44200": {
+"sale": true,
+"rent": true
+},
+"44210": {
+"sale": true,
+"rent": true
+},
+"44230": {
+"sale": true,
+"rent": true
+},
+"44250": {
+"sale": true,
+"rent": true
+},
+"44270": {
+"sale": true,
+"rent": true
+},
+"44710": {
+"sale": true,
+"rent": true
+},
+"44760": {
+"sale": true,
+"rent": true
+},
+"44770": {
+"sale": true,
+"rent": true
+},
+"44790": {
+"sale": true,
+"rent": true
+},
+"44800": {
+"sale": true,
+"rent": true
+},
+"44810": {
+"sale": true,
+"rent": true
+},
+"44825": {
+"sale": true,
+"rent": true
+},
+"47111": {
+"sale": true,
+"rent": false
+},
+"47113": {
+"sale": true,
+"rent": false
+},
+"47130": {
+"sale": true,
+"rent": false
+},
+"47150": {
+"sale": true,
+"rent": false
+},
+"47170": {
+"sale": true,
+"rent": false
+},
+"47190": {
+"sale": true,
+"rent": false
+},
+"47210": {
+"sale": true,
+"rent": false
+},
+"47230": {
+"sale": true,
+"rent": false
+},
+"47250": {
+"sale": true,
+"rent": false
+},
+"47280": {
+"sale": true,
+"rent": false
+},
+"47290": {
+"sale": true,
+"rent": false
+},
+"47730": {
+"sale": true,
+"rent": false
+},
+"47750": {
+"sale": true,
+"rent": false
+},
+"47760": {
+"sale": true,
+"rent": false
+},
+"47770": {
+"sale": true,
+"rent": false
+},
+"47820": {
+"sale": true,
+"rent": false
+},
+"47830": {
+"sale": true,
+"rent": false
+},
+"47840": {
+"sale": true,
+"rent": false
+},
+"47850": {
+"sale": true,
+"rent": false
+},
+"47900": {
+"sale": true,
+"rent": false
+},
+"47920": {
+"sale": true,
+"rent": false
+},
+"47930": {
+"sale": true,
+"rent": false
+},
+"47940": {
+"sale": true,
+"rent": false
+},
+"48121": {
+"sale": true,
+"rent": false
+},
+"48123": {
+"sale": true,
+"rent": false
+},
+"48125": {
+"sale": true,
+"rent": false
+},
+"48127": {
+"sale": true,
+"rent": false
+},
+"48129": {
+"sale": true,
+"rent": false
+},
+"48170": {
+"sale": true,
+"rent": false
+},
+"48220": {
+"sale": true,
+"rent": false
+},
+"48240": {
+"sale": true,
+"rent": false
+},
+"48250": {
+"sale": true,
+"rent": false
+},
+"48270": {
+"sale": true,
+"rent": false
+},
+"48310": {
+"sale": true,
+"rent": false
+},
+"48330": {
+"sale": true,
+"rent": false
+},
+"48720": {
+"sale": true,
+"rent": false
+},
+"48730": {
+"sale": true,
+"rent": false
+},
+"48740": {
+"sale": true,
+"rent": false
+},
+"48820": {
+"sale": true,
+"rent": false
+},
+"48840": {
+"sale": true,
+"rent": false
+},
+"48850": {
+"sale": true,
+"rent": false
+},
+"48860": {
+"sale": true,
+"rent": false
+},
+"48870": {
+"sale": true,
+"rent": false
+},
+"48880": {
+"sale": true,
+"rent": false
+},
+"48890": {
+"sale": true,
+"rent": false
+},
+"50110": {
+"sale": true,
+"rent": false
+}
+}
