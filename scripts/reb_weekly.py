@@ -40,7 +40,7 @@ SHORT_SIDO = {
 
 def call(op, **params):
     # 인증키: GitHub 자동 실행에서는 비밀 저장소(REB_KEY), PC에서는 reb_key.txt
-    key = os.environ.get("REB_KEY") or (HERE / "reb_key.txt").read_text(encoding="utf-8").strip()
+    key = (os.environ.get("REB_KEY") or (HERE / "reb_key.txt").read_text(encoding="utf-8")).strip().lstrip("﻿")
     q = urllib.parse.urlencode({"KEY": key, "Type": "json", **params})
     for attempt in range(4):
         try:
