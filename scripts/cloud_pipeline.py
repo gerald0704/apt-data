@@ -342,8 +342,10 @@ def step_enrich_and_index():
         p = progress.get(code, {})
         index.append({"code": code, "sido": s0["sido"], "name": s0["name"], "count": len(items),
                       "bbox": bbox, "rent": bool(p.get("rent")), "years": max(p.get("months", 36), 36) // 12})
-    save(ROOT / "index.json", {"updated": date.today().isoformat(), "period": "최근 3년 (서울·경기 10년)",
-                               "regions": index})
+    # 갱신 표시는 '날짜 시각'(한국시간): 앱은 이 값이 바뀌면 지역 파일을 새로 받음 (같은 날 여러 번 갱신돼도 반영)
+    from datetime import datetime, timezone
+    stamp = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
+    save(ROOT / "index.json", {"updated": stamp, "period": "최근 3년 (서울·경기 10년)", "regions": index})
     done = sum(1 for p in progress.values() if p.get("rent"))
     ten = sum(1 for c, p in progress.items() if p.get("months", 0) >= 120)
     log(f"[목록] 10년치 완료 시군구 {ten}곳")
