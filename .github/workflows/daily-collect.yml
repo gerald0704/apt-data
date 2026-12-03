@@ -6,6 +6,7 @@ on:
   schedule:
     - cron: "10 15 * * *"   # 매일 00:10 (한국시간) - 공공데이터 하루 한도가 자정에 초기화된 직후
     - cron: "31 11 3 12 *"  # 2026-12-03 20:31 (한국시간) - 서울·경기 10년치 수집 시작 (자정 한도 초기화까지 기다렸다가 시작)
+    - cron: "15 12 3 12 *"  # 2026-12-03 21:15 (한국시간) - 예비 실행 (20:31 예약이 늦거나 건너뛰어도 시작되도록. 이미 받은 지역은 건너뜀)
   workflow_dispatch:
     inputs:
       steps:
@@ -29,8 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 355
     env:
-      # 서울·경기 10년치 전용 실행: 20:31 예약 실행이거나, 수동 실행에서 only 를 11,41 로 준 경우
-      TEN_YEAR_RUN: ${{ github.event.schedule == '31 11 3 12 *' || github.event.inputs.only == '11,41' }}
+      # 서울·경기 10년치 전용 실행: 20:31·21:15 예약 실행이거나, 수동 실행에서 only 를 11,41 로 준 경우
+      TEN_YEAR_RUN: ${{ github.event.schedule == '31 11 3 12 *' || github.event.schedule == '15 12 3 12 *' || github.event.inputs.only == '11,41' }}
     steps:
       - uses: actions/checkout@v4
 
