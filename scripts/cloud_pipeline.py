@@ -182,8 +182,10 @@ def step_collect():
     targets = [s for s in ct.load_sigungu()
                if s["code"] not in bs.EXCLUDE_SGG and needs_work(s["code"], progress.get(s["code"], {}))
                and (not only or s["code"][:2] in only)]
-    # 3년치가 아직 안 끝난 지역을 먼저, 그다음 짧은 기간만 있는 지역부터 늘림 (3년 → 10년 → 2006년~)
-    targets.sort(key=lambda s: (bool(progress.get(s["code"], {}).get("rent")),
+    # 지역 파일이 아예 없는 곳(앱에 안 보이는 곳)을 가장 먼저,
+    # 그다음 3년치가 아직 안 끝난 지역, 그다음 짧은 기간만 있는 지역부터 늘림 (3년 → 10년 → 2006년~)
+    targets.sort(key=lambda s: ((ROOT / "regions" / f"{s['code']}.json").exists(),
+                                bool(progress.get(s["code"], {}).get("rent")),
                                 progress.get(s["code"], {}).get("months", 0), s["code"]))
     log(f"[실거래] 남은 시군구 {len(targets)}곳 (3년치 기간 {MONTHS[0]}~{MONTHS[-1]}, "
         f"10년치 대상 시도 {','.join(ten_year_prefixes())}, 2006년~ 대상 시도 {','.join(full_history_prefixes())})")
@@ -317,6 +319,7 @@ def step_building():
             break
         if n % 200 == 0:
             save(bi.CACHE_FILE, cache)
+            log(f"[건축물대장] {n}개 조회 (남은 {len(todo) - n}개)")
             checkpoint(f"건축물대장 {n}개")
         time.sleep(0.03)
     save(bi.CACHE_FILE, cache)
