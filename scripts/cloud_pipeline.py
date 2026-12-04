@@ -271,9 +271,9 @@ def step_building():
     key = ct.read_first_line(ct.CONFIG_FILE)
     codes = bi.dong_codes()
     cache = load(bi.CACHE_FILE, {})
-    # 기록하지 않기로 한 항목 지우기 (승강기, 구조, 내진설계, 허가일, 착공일 등)
+    # 기록하지 않기로 한 항목 지우기 (승강기, 구조, 내진설계, 허가일, 착공일, 높이 등)
     for v in cache.values():
-        for k in ("elevators", "structure", "quake", "purpose", "hoCnt", "pmsDay", "stcnsDay"):
+        for k in ("elevators", "structure", "quake", "purpose", "hoCnt", "pmsDay", "stcnsDay", "height"):
             if v:
                 v.pop(k, None)
     ck = lambda c: f"{c['sggCode']}|{c['dong']}|{c.get('jibun', '')}"
@@ -496,7 +496,7 @@ def step_names():
 
 # ---------------------------------------------------------------- 4) 반영·목록
 
-EXTRA_KEYS = ("useAprDay", "floors", "ugFloors", "height", "platArea", "archArea", "totArea", "dongs")
+EXTRA_KEYS = ("useAprDay", "floors", "ugFloors", "platArea", "archArea", "totArea", "dongs")
 INFO_KEYS = ("addr", "road", "fullName", "hhld", "useApr", "bcRat", "vlRat", "parking", "dongCnt", "kind")
 
 

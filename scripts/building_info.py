@@ -150,12 +150,11 @@ def day(v):
 
 
 def dong_details(info, apts, homes):
-    """동별 건물에서 층수, 높이 등 기록 (이미 받은 표제부만 사용, 추가 조회 없음)"""
+    """동별 건물에서 층수 등 기록 (이미 받은 표제부만 사용, 추가 조회 없음)"""
     rows = homes or apts
     n = lambda x, k: num(x.get(k)) or 0
     info["floors"] = int(max(n(x, "grndFlrCnt") for x in rows)) or None   # 최고 층수
     info["ugFloors"] = int(max(n(x, "ugrndFlrCnt") for x in rows)) or None  # 지하 층수
-    info["height"] = round(max(n(x, "heit") for x in rows), 1) or None    # 가장 높은 동 높이 m
     # 동별 [동 이름, 지상층, 세대수]
     info["dongs"] = [[(x.get("dongNm") or "").strip(), int(n(x, "grndFlrCnt")), int(n(x, "hhldCnt"))] for x in rows]
     info["v"] = 2
