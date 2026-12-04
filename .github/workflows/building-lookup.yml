@@ -1,0 +1,59 @@
+# 건축물대장 조회를 GitHub 서버에서 하루 3번 더 (PC, 노트북이 꺼져 있어도 계속 진행)
+# - 한 번에 최대 5시간, 4개씩 동시에 조회 (초당 6번 이하)
+# - 조회 결과는 15분마다 중간 저장, 끝나면 앱 자료(regions, buildings)에 반영
+# - 매일 00:10 수집(daily-collect)과 같은 줄에 서서 차례로 실행 (동시에 저장하다 엉키지 않게)
+# - 전국 조회가 다 끝나면 조회할 단지가 없어 몇 분 만에 끝남
+name: building-lookup
+
+on:
+  schedule:
+    - cron: "10 21 * * *"   # 06:10 (한국시간)
+    - cron: "10 3 * * *"    # 12:10
+    - cron: "10 9 * * *"    # 18:10
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-collect
+  cancel-in-progress: false
+
+jobs:
+  building:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 저장용 설정
+        run: |
+          git config user.name "apt-data-bot"
+          git config user.email "apt-data-bot@users.noreply.github.com"
+
+      - name: 건축물대장 조회 → 앱 자료 반영
+        env:
+          APT_SITE: ${{ github.workspace }}
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+          BUILDING_MINUTES: "300"
+          BUILDING_WORKERS: "4"
+          BUILDING_RPS: "6"
+        run: python -u scripts/cloud_pipeline.py building index
+
+      - name: 결과 올리기
+        if: always()
+        run: |
+          git add regions details index.json state && if [ -d buildings ]; then git add buildings; fi
+          if git diff --cached --quiet; then
+            echo "바뀐 내용 없음"
+          else
+            git commit -m "건축물대장 조회 자동 갱신 ($(date -u '+%Y-%m-%d %H:%M'))"
+            git pull --rebase -X theirs
+            git push
+          fi
