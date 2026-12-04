@@ -14,6 +14,7 @@ GitHub 서버에서 매일 실행되는 수집 프로그램 (PC가 꺼져 있어
 """
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -333,6 +334,21 @@ def _pick_apartment(docs, max_dist):
     return None
 
 
+def _name_core(s):
+    s = re.sub(r"\(.*?\)", "", s)
+    return re.sub(r"아파트|APT|apt|주상복합|단지|차|\s", "", s)
+
+
+def name_matches(orig, mapname):
+    """카카오맵 이름이 실거래 신고 이름과 같은 단지인지 (글자가 절반 이상 겹치거나 한쪽이 다른 쪽을 포함)"""
+    a, b = _name_core(orig), _name_core(mapname)
+    if not a or not b:
+        return False
+    if a in b or b in a:
+        return True
+    return len(set(a) & set(b)) / len(set(a)) >= 0.5
+
+
 def _clean_name(name):
     """'○○아파트 105동' → '○○아파트', '○○아파트(371-1)' → '○○아파트'"""
     import re
@@ -405,8 +421,13 @@ def step_enrich_and_index():
                 s["info"] = info
                 changed = True
             mname = ncache.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}|{s['name']}")
-            if mname and s.get("mapName") != mname:
-                s["mapName"] = mname  # 카카오맵에 보이는 이름 (앱은 이 이름을 우선 표시)
+            if mname and not name_matches(s["name"], mname):
+                mname = None  # 옆 단지 이름이 잘못 잡힌 경우 → 원래 이름 사용
+            if s.get("mapName") != mname:
+                if mname:
+                    s["mapName"] = mname  # 카카오맵에 보이는 이름 (앱은 이 이름을 우선 표시)
+                else:
+                    s.pop("mapName", None)
                 changed = True
             for y in years:
                 o = ocache.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}|{y}")
