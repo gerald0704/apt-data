@@ -17,6 +17,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -306,11 +307,88 @@ def step_official():
     return n
 
 
+# ---------------------------------------------------------------- 지도 이름 (카카오맵에 보이는 단지 이름)
+
+NAME_CACHE = STATE / "mapname_cache.json"
+_SKIP_WORDS = ("관리사무소", "상가", "어린이집", "경로당", "주차장", "부동산", "공인중개", "노인정", "독서실")
+
+
+def _kakao_places(key, query, lat, lng, radius):
+    import urllib.request
+    url = "https://dapi.kakao.com/v2/local/search/keyword.json?" + urllib.parse.urlencode(
+        {"query": query, "x": lng, "y": lat, "radius": radius, "sort": "distance", "size": 15})
+    req = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {key}"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read().decode("utf-8")).get("documents", [])
+
+
+def _pick_apartment(docs, max_dist):
+    for d in docs:
+        if "아파트" not in d.get("category_name", ""):
+            continue
+        if any(w in d.get("place_name", "") for w in _SKIP_WORDS):
+            continue
+        if int(d.get("distance") or 9999) <= max_dist:
+            return _clean_name(d["place_name"])
+    return None
+
+
+def _clean_name(name):
+    """'○○아파트 105동' → '○○아파트', '○○아파트(371-1)' → '○○아파트'"""
+    import re
+    name = re.sub(r"\s*\d+동$", "", name.strip())
+    name = re.sub(r"\s*\(\d+(-\d+)?\)$", "", name)
+    return name.strip()
+
+
+def map_name(key, c):
+    """단지 위치 근처에서 분류가 '아파트'인 카카오맵 장소 이름 찾기 (예: 코오롱 → 당산코오롱아파트)"""
+    lat, lng = c["pos"]
+    name = _pick_apartment(_kakao_places(key, c["name"], lat, lng, 300), 150)
+    if not name:
+        name = _pick_apartment(_kakao_places(key, "아파트", lat, lng, 80), 60)
+    return name
+
+
+def step_names():
+    import urllib.parse  # noqa: F401  (map_name 에서 사용)
+    deadline = time.time() + minutes("NAMES_MINUTES", 120)
+    key = ct.read_first_line(ct.KAKAO_FILE)
+    if not key:
+        log("[지도 이름] 건너뜀 (KAKAO_KEY 없음)")
+        return 0
+    cache = load(NAME_CACHE, {})
+    ck = lambda c: f"{c['sggCode']}|{c['dong']}|{c.get('jibun', '')}|{c['name']}"
+    todo = [c for c in all_complexes() if c.get("pos") and ck(c) not in cache]
+    log(f"[지도 이름] 찾을 단지 {len(todo)}개")
+    n = 0
+    for c in todo:
+        if time.time() > deadline:
+            log("[지도 이름] 시간 제한 - 내일 이어서")
+            break
+        try:
+            cache[ck(c)] = map_name(key, c)
+            n += 1
+        except urllib.error.HTTPError as e:
+            log(f"[지도 이름] 중단: HTTP {e.code} (하루 한도 등)")
+            break
+        except Exception:
+            continue
+        if n % 300 == 0:
+            save(NAME_CACHE, cache)
+            checkpoint(f"지도 이름 {n}개")
+        time.sleep(0.03)
+    save(NAME_CACHE, cache)
+    log(f"[지도 이름] 이번에 {n}개 찾음")
+    return n
+
+
 # ---------------------------------------------------------------- 4) 반영·목록
 
 def step_enrich_and_index():
     bcache = load(bi.CACHE_FILE, {})
     ocache = load(op.CACHE, {})
+    ncache = load(NAME_CACHE, {})
     progress = load(PROGRESS, {})
     sgg_map = {s["code"]: s for s in ct.load_sigungu()}
     years = (date.today().year, date.today().year - 1)
@@ -325,6 +403,10 @@ def step_enrich_and_index():
             info = bcache.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}")
             if info and s.get("info") != info:
                 s["info"] = info
+                changed = True
+            mname = ncache.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}|{s['name']}")
+            if mname and s.get("mapName") != mname:
+                s["mapName"] = mname  # 카카오맵에 보이는 이름 (앱은 이 이름을 우선 표시)
                 changed = True
             for y in years:
                 o = ocache.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}|{y}")
@@ -381,6 +463,8 @@ if __name__ == "__main__":
         step_building()
     if "official" in only:
         step_official()
+    if "names" in only:
+        step_names()
     if "index" in only:
         step_enrich_and_index()
     checkpoint("작업 끝", force=True)
