@@ -274,19 +274,47 @@ def step_building():
             or (cache[ck(c)] and ("dongCnt" not in cache[ck(c)] or "kind" not in cache[ck(c)]))]
     log(f"[건축물대장] 조회할 단지 {len(todo)}개")
     n = 0
+    fails = 0  # 연속 실패 수
     for c in todo:
         if time.time() > deadline:
             log("[건축물대장] 시간 제한 - 내일 이어서")
             break
-        try:
-            cache[ck(c)] = bi.lookup(c, key, codes)
-            n += 1
-        except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", errors="replace")
-            log(f"[건축물대장] 중단: HTTP {e.code} {body[:80]}")
+        # 국토부 서버가 잠깐씩 끊김(503 SERVICETIMEOUT) → 쉬었다가 다시 시도, 그래도 안 되면 이 단지는 건너뜀
+        # 하루 한도 초과(429, LIMITED)만 그날 중단
+        stop = False
+        for wait in (0, 15, 45, 90):
+            if wait:
+                time.sleep(wait)
+            try:
+                cache[ck(c)] = bi.lookup(c, key, codes)
+                n += 1
+                fails = 0
+                break
+            except urllib.error.HTTPError as e:
+                body = e.read().decode("utf-8", errors="replace")
+                if e.code == 429 or "LIMITED" in body:
+                    log(f"[건축물대장] 하루 한도 - 내일 이어서 (HTTP {e.code})")
+                    stop = True
+                    break
+                if wait == 90:
+                    log(f"[건축물대장] 서버 오류 계속 (HTTP {e.code}) - 이 단지는 다음에")
+                    fails += 1
+            except bi.ApiError as e:
+                if e.quota:
+                    log("[건축물대장] 하루 한도 - 내일 이어서")
+                    stop = True
+                    break
+                if wait == 90:
+                    log(f"[건축물대장] 이상한 응답 계속 ({e}) - 이 단지는 다음에")
+                    fails += 1
+            except Exception:
+                cache[ck(c)] = None
+                break
+        if stop:
             break
-        except Exception:
-            cache[ck(c)] = None
+        if fails >= 5:
+            log("[건축물대장] 서버가 계속 응답하지 않음 - 내일 이어서")
+            break
         if n % 200 == 0:
             save(bi.CACHE_FILE, cache)
             checkpoint(f"건축물대장 {n}개")

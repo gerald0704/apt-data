@@ -48,11 +48,24 @@ def parse_jibun(jibun: str):
     return plat, m.group(1).zfill(4), (m.group(2) or "0").zfill(4)
 
 
+class ApiError(Exception):
+    def __init__(self, msg, quota=False):
+        super().__init__(msg)
+        self.quota = quota
+
+
 def call(op, key, params):
     k = key if "%" in key else urllib.parse.quote(key, safe="")
     url = f"{BASE}/{op}?serviceKey={k}&" + urllib.parse.urlencode({**params, "numOfRows": 100, "pageNo": 1, "_type": "json"})
     with urllib.request.urlopen(url, timeout=20) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
+        text = resp.read().decode("utf-8", errors="replace")
+    # 한도 초과, 서버 오류는 정상 응답(200)처럼 XML 로 올 때가 있음 → '자료 없음'으로 잘못 저장하지 않도록 오류로 알림
+    if "LIMITED_NUMBER" in text:
+        raise ApiError("하루 한도 초과", quota=True)
+    try:
+        body = json.loads(text)
+    except ValueError:
+        raise ApiError(text[:80])
     items = (body.get("response", {}).get("body", {}) or {}).get("items") or {}
     item = items.get("item", []) if isinstance(items, dict) else []
     return item if isinstance(item, list) else [item]
