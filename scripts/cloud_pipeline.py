@@ -102,8 +102,11 @@ def months_for(code):
 
 
 def needs_work(code, p):
-    """아직 끝나지 않은 시군구: 전월세까지 안 끝났거나, 10년치 대상인데 아직 3년치뿐"""
+    """아직 끝나지 않은 시군구: 전월세까지 안 끝났거나, 기간이 모자라거나, 결과 파일이 없어진 경우"""
     if not p.get("rent"):
+        return True
+    # 진행 기록은 '끝남'인데 지역 파일이 없으면 (예전에 저장 충돌로 사라진 경우) 다시 수집
+    if not (ROOT / "regions" / f"{code}.json").exists():
         return True
     return p.get("months", 36) < len(months_for(code))
 
@@ -237,6 +240,10 @@ def step_collect():
             summary, details, _ = result
             save(ROOT / "regions" / f"{sgg['code']}.json", summary)
             save(ROOT / "details" / f"{sgg['code']}.json", details)
+        elif not (ROOT / "regions" / f"{sgg['code']}.json").exists():
+            # 아파트 거래가 하나도 없는 지역: 빈 파일을 남겨 매일 다시 수집하지 않게 함
+            save(ROOT / "regions" / f"{sgg['code']}.json", [])
+            save(ROOT / "details" / f"{sgg['code']}.json", {"agents": [], "groups": {}})
         progress[sgg["code"]] = {"sale": True, "rent": rent_ok, "months": len(months) if rent_ok else 0}
         save(PROGRESS, progress)
         built += 1
