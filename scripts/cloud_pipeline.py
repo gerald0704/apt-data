@@ -144,7 +144,7 @@ def checkpoint(msg, force=False):
     def git(*a):
         return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True)
 
-    git("add", "regions", "details", "index.json", "state")
+    git("add", "regions", "details", "index.json", "state", *(["buildings"] if (ROOT / "buildings").exists() else []))
     if git("diff", "--cached", "--quiet").returncode == 0:
         return
     git("commit", "-q", "-m", f"중간 저장: {msg}")
@@ -271,60 +271,95 @@ def step_building():
     key = ct.read_first_line(ct.CONFIG_FILE)
     codes = bi.dong_codes()
     cache = load(bi.CACHE_FILE, {})
+    # 기록하지 않기로 한 항목 지우기 (승강기, 구조, 내진설계, 허가일, 착공일 등)
+    for v in cache.values():
+        for k in ("elevators", "structure", "quake", "purpose", "hoCnt", "pmsDay", "stcnsDay"):
+            if v:
+                v.pop(k, None)
     ck = lambda c: f"{c['sggCode']}|{c['dong']}|{c.get('jibun', '')}"
+    # 아직 안 찾은 단지 + 예전에 찾았지만 항목이 모자란 단지 (v 2 = 층수, 승강기, 구조, 면적 등 전체 기록)
     todo = [c for c in all_complexes() if ck(c) not in cache
-            or (cache[ck(c)] and ("dongCnt" not in cache[ck(c)] or "kind" not in cache[ck(c)]))]
-    # 작은 단지(공시가격 호수가 적은 곳)부터: 빌라형 건물(다세대, 연립)일 가능성이 높아 앱에서 먼저 걸러지게
+            or (cache[ck(c)] and cache[ck(c)].get("v") != 2)]
+    # 처음 찾는 단지 먼저, 그다음 예전 기록 보충
+    # 같은 순서 안에서는 작은 단지(공시가격 호수가 적은 곳)부터: 빌라형 건물(다세대, 연립)일 가능성이 높아 앱에서 먼저 걸러지게
     units = lambda c: sum(r[4] for r in (c.get("o") or {}).get("a", [])) or 10**6
-    todo.sort(key=units)
+    old_kind = lambda c: bool(cache.get(ck(c))) and "kind" in cache[ck(c)]
+    todo.sort(key=lambda c: (old_kind(c), units(c)))
     log(f"[건축물대장] 조회할 단지 {len(todo)}개")
-    n = 0
-    fails = 0  # 연속 실패 수
-    for c in todo:
-        if time.time() > deadline:
-            log("[건축물대장] 시간 제한 - 내일 이어서")
-            break
-        # 국토부 서버가 잠깐씩 끊김(503 SERVICETIMEOUT) → 쉬었다가 다시 시도, 그래도 안 되면 이 단지는 건너뜀
-        # 하루 한도 초과(429, LIMITED)만 그날 중단
-        stop = False
-        for wait in (0, 15, 45, 90):
+    # 국토부 서버가 잠깐씩 끊김(503 SERVICETIMEOUT) → 쉬었다가 다시 시도, 그래도 안 되면 이 단지는 건너뜀
+    # 하루 한도 초과(429, LIMITED)만 그날 중단
+    def one(c):
+        waits = [0, 15, 45, 90]
+        busy = 0  # 너무 빨리 불러서 생긴 429 (하루 한도와 다름) → 잠깐 쉬고 다시
+        while waits:
+            wait = waits.pop(0)
             if wait:
                 time.sleep(wait)
             try:
-                cache[ck(c)] = bi.lookup(c, key, codes)
-                n += 1
-                fails = 0
-                break
+                return "ok", bi.lookup(c, key, codes)
             except urllib.error.HTTPError as e:
                 body = e.read().decode("utf-8", errors="replace")
-                if e.code == 429 or "LIMITED" in body:
-                    log(f"[건축물대장] 하루 한도 - 내일 이어서 (HTTP {e.code})")
-                    stop = True
-                    break
-                if wait == 90:
-                    log(f"[건축물대장] 서버 오류 계속 (HTTP {e.code}) - 이 단지는 다음에")
-                    fails += 1
+                if "LIMITED_NUMBER" in body and "PER_SECOND" not in body:
+                    return "stop", f"HTTP {e.code}"
+                if e.code == 429 and busy < 8:
+                    busy += 1
+                    waits.insert(0, 5 * busy)
+                    continue
+                if e.code == 429:
+                    return "stop", "HTTP 429 계속"
+                last = f"HTTP {e.code}"
             except bi.ApiError as e:
                 if e.quota:
-                    log("[건축물대장] 하루 한도 - 내일 이어서")
-                    stop = True
-                    break
-                if wait == 90:
-                    log(f"[건축물대장] 이상한 응답 계속 ({e}) - 이 단지는 다음에")
-                    fails += 1
+                    return "stop", "LIMITED"
+                last = str(e)
             except Exception:
-                cache[ck(c)] = None
-                break
-        if stop:
-            break
-        if fails >= 5:
-            log("[건축물대장] 서버가 계속 응답하지 않음 - 내일 이어서")
-            break
-        if n % 200 == 0:
-            save(bi.CACHE_FILE, cache)
-            log(f"[건축물대장] {n}개 조회 (남은 {len(todo) - n}개)")
-            checkpoint(f"건축물대장 {n}개")
-        time.sleep(0.03)
+                return "ok", None
+        return "fail", last
+
+    # 여러 단지를 동시에 조회 (운영계정이라 하루 한도가 넉넉함), 저장은 한 곳에서만
+    workers = int(os.environ.get("BUILDING_WORKERS", "2"))
+    n = 0
+    fails = 0  # 연속 실패 수
+    from concurrent.futures import ThreadPoolExecutor
+    it = iter(todo)
+    with ThreadPoolExecutor(workers) as ex:
+        running = {}
+        def feed():
+            while len(running) < workers * 2 and time.time() < deadline:
+                c = next(it, None)
+                if c is None:
+                    return
+                running[ex.submit(one, c)] = c
+        feed()
+        stop = False
+        while running:
+            from concurrent.futures import wait as fwait, FIRST_COMPLETED
+            done, _ = fwait(list(running), return_when=FIRST_COMPLETED)
+            for f in done:
+                c = running.pop(f)
+                status, val = f.result()
+                if status == "ok":
+                    cache[ck(c)] = val
+                    n += 1
+                    fails = 0
+                    if n % 200 == 0:
+                        save(bi.CACHE_FILE, cache)
+                        log(f"[건축물대장] {n}개 조회 (남은 {len(todo) - n}개)")
+                        checkpoint(f"건축물대장 {n}개")
+                elif status == "stop":
+                    if not stop:
+                        log(f"[건축물대장] 하루 한도 - 내일 이어서 ({val})")
+                    stop = True
+                else:
+                    log(f"[건축물대장] 서버 오류 계속 ({val}) - 이 단지는 다음에")
+                    fails += 1
+            if fails >= 10 and not stop:
+                log("[건축물대장] 서버가 계속 응답하지 않음 - 내일 이어서")
+                stop = True
+            if not stop:
+                feed()
+        if time.time() >= deadline:
+            log("[건축물대장] 시간 제한 - 내일 이어서")
     save(bi.CACHE_FILE, cache)
     log(f"[건축물대장] 이번에 {n}개 조회")
     return n
@@ -461,6 +496,10 @@ def step_names():
 
 # ---------------------------------------------------------------- 4) 반영·목록
 
+EXTRA_KEYS = ("useAprDay", "floors", "ugFloors", "height", "platArea", "archArea", "totArea", "dongs")
+INFO_KEYS = ("addr", "road", "fullName", "hhld", "useApr", "bcRat", "vlRat", "parking", "dongCnt", "kind")
+
+
 def step_enrich_and_index():
     bcache = load(bi.CACHE_FILE, {})
     ocache = load(op.CACHE, {})
@@ -475,8 +514,14 @@ def step_enrich_and_index():
             continue
         items = json.loads(f.read_text(encoding="utf-8"))
         changed = False
+        extra = {}  # buildings/{코드}.json: 단지 상세를 열 때만 받는 건축물대장 추가 정보
         for s in items:
             info = bcache.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}")
+            ex = {k: info[k] for k in EXTRA_KEYS if info and info.get(k)}
+            if ex:
+                extra[f"{s['dong']}|{s.get('jibun', '')}"] = ex
+            # 앱이 처음에 받는 요약 파일에는 화면에 쓰는 항목만 (나머지는 state/building_cache.json 에 기록으로 보관)
+            info = {k: v for k, v in info.items() if k in INFO_KEYS} if info else info
             if info and s.get("info") != info:
                 s["info"] = info
                 changed = True
@@ -498,6 +543,10 @@ def step_enrich_and_index():
                     break
         if changed:
             save(f, items)
+        bf = ROOT / "buildings" / f"{code}.json"
+        if extra and load(bf, None) != extra:
+            bf.parent.mkdir(exist_ok=True)
+            save(bf, extra)
         pos = [s["pos"] for s in items if s.get("pos")]
         bbox = ([min(p[0] for p in pos), min(p[1] for p in pos), max(p[0] for p in pos), max(p[1] for p in pos)]
                 if pos else None)

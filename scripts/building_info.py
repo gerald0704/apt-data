@@ -7,9 +7,12 @@
 결과:    building_cache.json (다시 실행하면 이미 찾은 단지는 건너뜀)
          ../apt-price-app/data/trades.json 의 각 단지에 info 추가
 """
+import io
 import json
+import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -54,11 +57,47 @@ class ApiError(Exception):
         self.quota = quota
 
 
+# 초당 요청 수 제한(코드 23)을 넘지 않도록 요청 사이 간격을 둠 (여러 개를 동시에 조회해도 함께 지킴)
+_gap = 1.0 / float(os.environ.get("BUILDING_RPS", "8"))
+_lock = threading.Lock()
+_next = [0.0]
+
+
+def _pace():
+    with _lock:
+        now = time.time()
+        t = max(now, _next[0])
+        _next[0] = t + _gap
+    if t > now:
+        time.sleep(t - now)
+
+
 def call(op, key, params):
     k = key if "%" in key else urllib.parse.quote(key, safe="")
     url = f"{BASE}/{op}?serviceKey={k}&" + urllib.parse.urlencode({**params, "numOfRows": 100, "pageNo": 1, "_type": "json"})
-    with urllib.request.urlopen(url, timeout=20) as resp:
-        text = resp.read().decode("utf-8", errors="replace")
+    for i in range(12):
+        _pace()
+        try:
+            with urllib.request.urlopen(url, timeout=20) as resp:
+                text = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as e:
+            text = e.read().decode("utf-8", errors="replace")
+            if "PER_SECOND" not in text:
+                if "LIMITED_NUMBER" in text:
+                    raise ApiError("하루 한도 초과", quota=True)
+                if e.code in (502, 503, 504) and i < 8:  # 서버가 잠깐씩 끊김 → 바로 다시
+                    time.sleep(1 + i)
+                    continue
+                raise urllib.error.HTTPError(e.url, e.code, e.msg, e.hdrs, io.BytesIO(text.encode()))
+        if not text.strip() and i < 8:  # 빈 응답이 가끔 옴 → 바로 다시
+            time.sleep(1 + i)
+            continue
+        if "PER_SECOND" in text:  # 초당 한도 → 잠깐 쉬고 다시
+            time.sleep(1 + i)
+            continue
+        break
+    else:
+        raise ApiError("초당 한도 계속")
     # 한도 초과, 서버 오류는 정상 응답(200)처럼 XML 로 올 때가 있음 → '자료 없음'으로 잘못 저장하지 않도록 오류로 알림
     if "LIMITED_NUMBER" in text:
         raise ApiError("하루 한도 초과", quota=True)
@@ -97,7 +136,29 @@ def to_info(it):
         "bcRat": round(num(it.get("bcRat")), 2) if num(it.get("bcRat")) else None,
         "vlRat": round(num(it.get("vlRat")), 2) if num(it.get("vlRat")) else None,
         "parking": parking_total(it),
+        # 추가 기록 (앱 첫 화면 자료에는 넣지 않고 기록으로 보관)
+        "platArea": num(it.get("platArea")) or None,   # 대지면적 ㎡
+        "archArea": num(it.get("archArea")) or None,   # 건축면적 ㎡
+        "totArea": num(it.get("totArea")) or None,     # 연면적 ㎡
+        "useAprDay": day(it.get("useAprDay")),         # 준공일 (사용승인일, 일까지)
     }
+
+
+def day(v):
+    v = str(v or "").strip()
+    return v if len(v) == 8 and v.isdigit() else None
+
+
+def dong_details(info, apts, homes):
+    """동별 건물에서 층수, 높이 등 기록 (이미 받은 표제부만 사용, 추가 조회 없음)"""
+    rows = homes or apts
+    n = lambda x, k: num(x.get(k)) or 0
+    info["floors"] = int(max(n(x, "grndFlrCnt") for x in rows)) or None   # 최고 층수
+    info["ugFloors"] = int(max(n(x, "ugrndFlrCnt") for x in rows)) or None  # 지하 층수
+    info["height"] = round(max(n(x, "heit") for x in rows), 1) or None    # 가장 높은 동 높이 m
+    # 동별 [동 이름, 지상층, 세대수]
+    info["dongs"] = [[(x.get("dongNm") or "").strip(), int(n(x, "grndFlrCnt")), int(n(x, "hhldCnt"))] for x in rows]
+    info["v"] = 2
 
 
 def building_kind(apts):
@@ -144,11 +205,13 @@ def lookup(c, key, codes):
         if info is not None:
             info["dongCnt"] = int(main_bld) if main_bld else None  # 동별 기록이 없으면 총괄의 주건축물 수
             info["kind"] = None
+            info["v"] = 2
         return info
     kind = building_kind(homes or apts)
     if info is not None:
         info["dongCnt"] = len(homes) or len(apts)
         info["kind"] = kind
+        dong_details(info, apts, homes)
         if all(info[k] for k in ("useApr", "bcRat", "vlRat", "parking")):
             return info
     fill = to_info(max(apts, key=lambda x: num(x.get("hhldCnt")) or 0))
@@ -158,6 +221,7 @@ def lookup(c, key, codes):
         info["hhld"] = int(hh) if hh else info["hhld"]
         info["dongCnt"] = len(homes) or len(apts)
         info["kind"] = kind
+        dong_details(info, apts, homes)
     aprs = sorted(str(x.get("useAprDay") or "")[:6] for x in apts if len(str(x.get("useAprDay") or "")) >= 6)
     if not info["useApr"] and aprs:
         info["useApr"] = aprs[0]  # 가장 이른 사용승인
@@ -168,7 +232,7 @@ def lookup(c, key, codes):
     if not info["parking"]:
         p = sum(parking_total(x) or 0 for x in apts)
         info["parking"] = p or None
-    for k in ("fullName", "addr", "road"):
+    for k in ("fullName", "addr", "road", "platArea", "archArea", "totArea", "useAprDay"):
         info[k] = info[k] or fill[k]
     return info
 
