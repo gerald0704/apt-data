@@ -276,6 +276,9 @@ def step_building():
         for k in ("elevators", "structure", "quake", "purpose", "hoCnt", "pmsDay", "stcnsDay", "height"):
             if v:
                 v.pop(k, None)
+    # 광주·전남(12xxx)은 법정동 코드 연결 전에 '못 찾음'으로 저장된 것이 있어 다시 조회
+    for k in [k for k, v in cache.items() if v is None and k.startswith("12")]:
+        del cache[k]
     ck = lambda c: f"{c['sggCode']}|{c['dong']}|{c.get('jibun', '')}"
     # 아직 안 찾은 단지 + 예전에 찾았지만 항목이 모자란 단지 (v 2 = 층수, 승강기, 구조, 면적 등 전체 기록)
     todo = [c for c in all_complexes() if ck(c) not in cache

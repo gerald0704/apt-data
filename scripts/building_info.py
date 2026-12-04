@@ -38,6 +38,12 @@ def dong_codes():
     for sido in json.loads(REGIONS.read_text(encoding="utf-8")):
         for sgg in sido["children"]:
             out[sgg["code"]] = {d["name"]: d["code"][5:10] for d in sgg["children"]}
+    # 전남광주통합특별시(2026-07-01): 시군구코드만 12xxx 로 바뀌고 법정동 뒤 5자리는 그대로 → 새 코드에 옛 표 연결
+    sg_file = REGIONS.parent / "sigungu_codes.json"
+    if sg_file.exists():
+        for s in json.loads(sg_file.read_text(encoding="utf-8")):
+            if s.get("oldCode") in out and s["code"] not in out:
+                out[s["code"]] = out[s["oldCode"]]
     return out
 
 
