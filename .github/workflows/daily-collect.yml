@@ -1,5 +1,5 @@
 # 매일 실거래(매매·전월세)·건축물대장·공시가격을 GitHub 서버에서 이어받기 (PC가 꺼져 있어도 동작)
-# 서울·경기는 10년치, 나머지는 3년치 (state/config.json 의 ten_year_prefixes)
+# 서울, 경기는 2006년부터(전체 기간), 나머지는 3년치 (state/config.json 의 full_history_prefixes, ten_year_prefixes)
 name: daily-collect
 
 on:
