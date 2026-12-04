@@ -274,6 +274,9 @@ def step_building():
     ck = lambda c: f"{c['sggCode']}|{c['dong']}|{c.get('jibun', '')}"
     todo = [c for c in all_complexes() if ck(c) not in cache
             or (cache[ck(c)] and ("dongCnt" not in cache[ck(c)] or "kind" not in cache[ck(c)]))]
+    # 작은 단지(공시가격 호수가 적은 곳)부터: 빌라형 건물(다세대, 연립)일 가능성이 높아 앱에서 먼저 걸러지게
+    units = lambda c: sum(r[4] for r in (c.get("o") or {}).get("a", [])) or 10**6
+    todo.sort(key=units)
     log(f"[건축물대장] 조회할 단지 {len(todo)}개")
     n = 0
     fails = 0  # 연속 실패 수
