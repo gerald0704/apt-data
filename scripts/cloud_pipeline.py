@@ -291,6 +291,19 @@ def step_building():
     key = ct.read_first_line(ct.CONFIG_FILE)
     codes = bi.dong_codes()
     cache = load(bi.CACHE_FILE, {})
+    # 되살릴 기록 (state/building_recover.json): 다시 조회하다 실패해 빈 값으로 덮어써진 단지를 예전 기록으로 채우고 파일은 지움
+    rec_file = STATE / "building_recover.json"
+    if rec_file.exists():
+        rec = load(rec_file, {})
+        back = 0
+        for k, v in rec.items():
+            if not cache.get(k) and v:
+                v["keep"] = 1
+                cache[k] = v
+                back += 1
+        save(bi.CACHE_FILE, cache)
+        rec_file.unlink()
+        log(f"[건축물대장] 예전 기록 되살림 {back}개")
     # 기록하지 않기로 한 항목 지우기 (승강기, 구조, 내진설계, 허가일, 착공일, 높이 등)
     for v in cache.values():
         for k in ("elevators", "structure", "quake", "purpose", "hoCnt", "pmsDay", "stcnsDay", "height"):
@@ -302,7 +315,7 @@ def step_building():
     ck = lambda c: f"{c['sggCode']}|{c['dong']}|{c.get('jibun', '')}"
     # 아직 안 찾은 단지 + 예전에 찾았지만 항목이 모자란 단지 (v 2 = 층수, 승강기, 구조, 면적 등 전체 기록)
     todo = [c for c in all_complexes() if ck(c) not in cache
-            or (cache[ck(c)] and cache[ck(c)].get("v") != 2)]
+            or (cache[ck(c)] and cache[ck(c)].get("v") != 2 and not cache[ck(c)].get("keep"))]
     # 처음 찾는 단지 먼저, 그다음 예전 기록 보충
     # 같은 순서 안에서는 작은 단지(공시가격 호수가 적은 곳)부터: 빌라형 건물(다세대, 연립)일 가능성이 높아 앱에서 먼저 걸러지게
     units = lambda c: sum(r[4] for r in (c.get("o") or {}).get("a", [])) or 10**6
@@ -335,8 +348,8 @@ def step_building():
                 if e.quota:
                     return "stop", "LIMITED"
                 last = str(e)
-            except Exception:
-                return "ok", None
+            except Exception as e:  # 접속 끊김 등 예상 못 한 오류: '못 찾음'으로 저장하지 않고 다음에 다시
+                last = f"{type(e).__name__}: {e}"[:80]
         return "fail", last
 
     # 여러 단지를 동시에 조회 (운영계정이라 하루 한도가 넉넉함), 저장은 한 곳에서만
@@ -362,7 +375,13 @@ def step_building():
                 c = running.pop(f)
                 status, val = f.result()
                 if status == "ok":
-                    cache[ck(c)] = val
+                    old = cache.get(ck(c))
+                    if val is None and old:
+                        # 예전에 찾은 단지를 보충하려고 다시 조회했는데 못 찾음 → 예전 기록을 지우지 않고 그대로 둠
+                        old["v"] = 2
+                        old["keep"] = 1  # 보충 조회 실패, 예전 기록 유지 표시
+                    else:
+                        cache[ck(c)] = val
                     n += 1
                     fails = 0
                     if n % 200 == 0:
