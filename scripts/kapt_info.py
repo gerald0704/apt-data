@@ -71,6 +71,12 @@ def call(op, key, params):
             if e.code in (502, 503, 504) and i < 7:
                 time.sleep(2 + i * 3)
                 continue
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:  # 접속 지연·끊김 → 다시
+            text = f"NETWORK {e}"
+            if i < 7:
+                time.sleep(2 + i * 3)
+                continue
+            raise KaptError(f"접속 실패: {e}")
         if "PER_SECOND" in text and i < 7:
             time.sleep(1 + i)
             continue
