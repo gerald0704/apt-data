@@ -25,9 +25,10 @@ BASS_OP = "AptBasisInfoServiceV5/getAphusBassInfoV5"
 DTL_OP = "AptBasisInfoServiceV5/getAphusDtlInfoV5"
 # 공용관리비 (국토교통부_공동주택 공용관리비 정보제공 서비스): 항목마다 따로, 한 번에 한 단지·한 달치
 FEE_SVC = "AptCmnuseManageCostServiceV3"
-FEE_OPS = ["LaborCost", "Taxdue", "ClothingCost", "EtcCost", "CleaningCost", "GuardCost", "ElevatorMntncCost",
-           "HomeNetworkMntncCost", "RepairsCost", "FacilityMntncCost", "SafetyCheckUpCost",
-           "DisasterPreventionCost", "ConsignManageFee"]
+# 제사무비·교육훈련비는 주소를 찾지 못해 빠짐 (2026-12 기준, 보통 금액이 작음)
+FEE_OPS = ["LaborCost", "Taxdue", "ClothingCost", "VhcleMntncCost", "EtcCost", "CleaningCost", "GuardCost",
+           "DisinfectionCost", "ElevatorMntncCost", "HomeNetworkMntncCost", "RepairsCost", "FacilityMntncCost",
+           "SafetyCheckUpCost", "DisasterPreventionCost", "ConsignManageFee"]
 
 
 class KaptError(Exception):
