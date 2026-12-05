@@ -1,0 +1,134 @@
+"""
+K-apt(공동주택관리정보시스템) 공공데이터로 단지의 주차대수를 가져옵니다.
+건축물대장에 주차대수가 비어 있는 단지만 채우는 용도입니다.
+
+쓰는 API (공공데이터포털에서 각각 활용신청 필요, 키는 공공데이터포털 인증키):
+  - 국토교통부_공동주택 단지 목록제공 서비스   AptListService4/getLegaldongAptList4  (법정동 → 단지코드)
+  - 국토교통부_공동주택 기본 정보제공 서비스   AptBasisInfoServiceV5/getAphusBassInfoV5 (단지 주소)
+                                             AptBasisInfoServiceV5/getAphusDtlInfoV5  (주차대수)
+
+시험:  python kapt_info.py 1168011000 486      (법정동코드 10자리, 지번)
+       키는 환경변수 KAPT_KEY, 없으면 ../../data-collector/kapt_key.txt
+"""
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BASE = "https://apis.data.go.kr/1613000"
+LIST_OP = "AptListService4/getLegaldongAptList4"
+BASS_OP = "AptBasisInfoServiceV5/getAphusBassInfoV5"
+DTL_OP = "AptBasisInfoServiceV5/getAphusDtlInfoV5"
+
+
+class KaptError(Exception):
+    """kind: 'key' (키 미등록), 'quota' (하루 한도), 'other'"""
+    def __init__(self, msg, kind="other"):
+        super().__init__(msg)
+        self.kind = kind
+
+
+def call(op, key, params):
+    k = key if "%" in key else urllib.parse.quote(key, safe="")
+    url = f"{BASE}/{op}?serviceKey={k}&" + urllib.parse.urlencode({**params, "_type": "json"})
+    text = ""
+    for i in range(5):
+        try:
+            with urllib.request.urlopen(url, timeout=20) as r:
+                text = r.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as e:
+            text = e.read().decode("utf-8", errors="replace")
+            if e.code in (502, 503, 504) and i < 4:
+                time.sleep(2 + i * 3)
+                continue
+        if "PER_SECOND" in text and i < 4:
+            time.sleep(1 + i)
+            continue
+        break
+    if "NOT_REGISTERED" in text:
+        raise KaptError("인증키가 K-apt 서비스에 등록되지 않음", "key")
+    if "LIMITED_NUMBER" in text:
+        raise KaptError("하루 호출 한도 초과", "quota")
+    if "NO_OPENAPI_SERVICE" in text:
+        raise KaptError("API 주소가 없어짐(버전 변경?)", "key")
+    try:
+        body = json.loads(text).get("response", {}).get("body", {}) or {}
+    except ValueError:
+        raise KaptError(text[:80])
+    return body
+
+
+def items_of(body):
+    """응답 모양이 버전마다 달라서 (items 가 목록 / {item: 목록} / {item: 하나} / item 하나) 모두 목록으로"""
+    it = body.get("items", body.get("item"))
+    if isinstance(it, dict):
+        it = it.get("item", it)
+    if it is None or it == "":
+        return []
+    return it if isinstance(it, list) else [it]
+
+
+def complexes_in_dong(key, bjd_code):
+    """법정동(10자리)의 단지 목록 [{kaptCode, kaptName}]"""
+    out, page = [], 1
+    while True:
+        body = call(LIST_OP, key, {"bjdCode": bjd_code, "numOfRows": 100, "pageNo": page})
+        rows = items_of(body)
+        out += [{"kaptCode": r.get("kaptCode"), "kaptName": r.get("kaptName")} for r in rows if r.get("kaptCode")]
+        total = int(body.get("totalCount") or 0)
+        if not rows or len(out) >= total or page >= 20:
+            return out
+        page += 1
+
+
+def jibun_of(addr, dong):
+    """'서울특별시 강남구 압구정동 486 한양아파트' → '486' (동 이름 뒤의 첫 번지)"""
+    if not addr:
+        return None
+    s = addr
+    if dong and dong.split(" ")[-1] in s:
+        s = s.split(dong.split(" ")[-1], 1)[1]
+    m = re.search(r"(산\s*)?(\d+)(?:-(\d+))?", s)
+    if not m:
+        return None
+    return f"{'산' if m.group(1) else ''}{m.group(2)}" + (f"-{m.group(3)}" if m.group(3) else "")
+
+
+def basic(key, kapt_code):
+    rows = items_of(call(BASS_OP, key, {"kaptCode": kapt_code}))
+    return rows[0] if rows else {}
+
+
+def parking(key, kapt_code):
+    """주차대수 (지상 + 지하). 항목 이름: kaptdPcnt(지상), kaptdPcntu(지하)"""
+    rows = items_of(call(DTL_OP, key, {"kaptCode": kapt_code}))
+    if not rows:
+        return None
+    total = 0
+    found = False
+    for k, v in rows[0].items():
+        if k.startswith("kaptdPcnt"):
+            try:
+                total += int(float(v))
+                found = True
+            except (TypeError, ValueError):
+                pass
+    return total if found and total > 0 else None
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    key = os.environ.get("KAPT_KEY") or (Path(__file__).resolve().parents[2] / "data-collector" / "kapt_key.txt").read_text(encoding="utf-8-sig").strip()
+    bjd, jb = (sys.argv[1:3] + [None, None])[:2] if len(sys.argv) > 1 else ("1168011000", "486")
+    for c in complexes_in_dong(key, bjd):
+        b = basic(key, c["kaptCode"])
+        j = jibun_of(b.get("kaptAddr"), "")
+        mark = " <==" if jb and j and j.split("-")[0] == jb.split("-")[0] else ""
+        print(c["kaptCode"], c["kaptName"], b.get("kaptAddr"), j, mark)
+        if mark:
+            print("   상세:", json.dumps(items_of(call(DTL_OP, key, {"kaptCode": c["kaptCode"]})), ensure_ascii=False)[:800])
+            print("   주차대수:", parking(key, c["kaptCode"]))

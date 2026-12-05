@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       steps:
-        description: "실행할 단계 (collect building official index diag, 빈칸이면 전부)"
+        description: "실행할 단계 (collect building names kapt official index diag, 빈칸이면 기본)"
         required: false
         default: ""
       only:
@@ -48,13 +48,16 @@ jobs:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           KAKAO_KEY: ${{ secrets.KAKAO_KEY }}
           VWORLD_KEY: ${{ secrets.VWORLD_KEY }}
+          KAPT_KEY: ${{ secrets.KAPT_KEY }}
           ONLY_PREFIXES: ${{ github.event.inputs.only }}
           COLLECT_MINUTES: "180"
           BUILDING_MINUTES: "90"
           OFFICIAL_MINUTES: "60"
           NAMES_MINUTES: "120"
-        # 기본 단계: 실거래 → 건축물대장 → 반영. 공시가격(브이월드)은 해외 접속이 막혀 PC에서 따로 조회해 올림
-        run: python -u scripts/cloud_pipeline.py ${{ github.event.inputs.steps || 'collect building names index' }}
+          KAPT_MINUTES: "30"
+        # 기본 단계: 실거래 → 건축물대장 → 지도 이름 → K-apt 주차대수(건축물대장에 빈 단지만) → 반영
+        # 공시가격(브이월드)은 해외 접속이 막혀 PC에서 따로 조회해 올림
+        run: python -u scripts/cloud_pipeline.py ${{ github.event.inputs.steps || 'collect building names kapt index' }}
 
       - name: 결과 올리기
         if: always()

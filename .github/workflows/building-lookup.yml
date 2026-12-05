@@ -41,10 +41,13 @@ jobs:
         env:
           APT_SITE: ${{ github.workspace }}
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
-          BUILDING_MINUTES: "300"
+          KAPT_KEY: ${{ secrets.KAPT_KEY }}
+          BUILDING_MINUTES: "285"
           BUILDING_WORKERS: "4"
           BUILDING_RPS: "6"
-        run: python -u scripts/cloud_pipeline.py building index
+          KAPT_MINUTES: "20"
+        # 건축물대장 조회 뒤, 주차대수가 빈 단지는 K-apt 에서 채움
+        run: python -u scripts/cloud_pipeline.py building kapt index
 
       - name: 결과 올리기
         if: always()
