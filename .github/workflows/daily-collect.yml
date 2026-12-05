@@ -1,10 +1,13 @@
-# 매일 실거래(매매·전월세)·건축물대장·공시가격을 GitHub 서버에서 이어받기 (PC가 꺼져 있어도 동작)
-# 서울, 경기는 2006년부터(전체 기간), 나머지는 3년치 (state/config.json 의 full_history_prefixes, ten_year_prefixes)
+# 1시간마다 실거래(매매·전월세)·건축물대장·지도 이름·K-apt 를 GitHub 서버에서 이어받기 (PC가 꺼져 있어도 동작)
+# - 매시 17분 시작, 한 번에 약 1시간 (실거래 35분 + 건축물대장 10분 + 나머지), 끝나면 앱 자료 반영
+# - 하루 호출 한도에 걸리면 그 단계는 바로 넘어가고, 자정(한도 초기화) 뒤 실행부터 다시 진행
+# - 앞 실행이 아직 돌고 있으면 다음 실행은 기다렸다가 이어서 (동시에 저장하다 엉키지 않게)
+# 실거래 기간: state/config.json 의 full_history_prefixes(2006년~) 순서대로 늘려 감
 name: daily-collect
 
 on:
   schedule:
-    - cron: "10 15 * * *"   # 매일 00:10 (한국시간) - 공공데이터 하루 한도가 자정에 초기화된 직후
+    - cron: "17 * * * *"    # 매시 17분
   workflow_dispatch:
     inputs:
       steps:
@@ -26,7 +29,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 80
     steps:
       # 예약 시점이 아니라 '지금' 최신 상태로 시작 (앞선 작업의 결과를 이어받기 위해)
       - uses: actions/checkout@v4
@@ -50,11 +53,13 @@ jobs:
           VWORLD_KEY: ${{ secrets.VWORLD_KEY }}
           KAPT_KEY: ${{ secrets.KAPT_KEY }}
           ONLY_PREFIXES: ${{ github.event.inputs.only }}
-          COLLECT_MINUTES: "180"
-          BUILDING_MINUTES: "90"
-          OFFICIAL_MINUTES: "60"
-          NAMES_MINUTES: "120"
-          KAPT_MINUTES: "30"
+          COLLECT_MINUTES: "35"
+          BUILDING_MINUTES: "10"
+          BUILDING_WORKERS: "4"
+          BUILDING_RPS: "6"
+          OFFICIAL_MINUTES: "30"
+          NAMES_MINUTES: "5"
+          KAPT_MINUTES: "5"
         # 기본 단계: 실거래 → 건축물대장 → 지도 이름 → K-apt 주차대수(건축물대장에 빈 단지만) → 반영
         # 공시가격(브이월드)은 해외 접속이 막혀 PC에서 따로 조회해 올림
         run: python -u scripts/cloud_pipeline.py ${{ github.event.inputs.steps || 'collect building names kapt index' }}

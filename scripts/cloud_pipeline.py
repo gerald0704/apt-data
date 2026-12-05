@@ -55,6 +55,7 @@ bs.SITE = ROOT
 bi.CONFIG_FILE = KEYS / "config.txt"
 bi.CACHE_FILE = STATE / "building_cache.json"
 bi.REGIONS = SCRIPTS / "regions.json"
+bi.DONG_EXTRA = STATE / "dong_codes.json"
 op.KEY_FILE = KEYS / "vworld_key.txt"
 op.CACHE = STATE / "official_cache.json"
 
@@ -166,12 +167,20 @@ def checkpoint(msg, force=False):
 def fetch_kind(sgg, kind, key, months):
     """한 시군구의 매매 또는 전월세를 RAW 에 저장 (기간: months). 한도 초과면 ApiError"""
     out = RAW / f"{sgg['code']}_{kind}.jsonl"
+    seen = {}  # 동 이름 → 법정동 코드 뒤 5자리 (건축물대장 조회용)
     with open(out, "w", encoding="utf-8") as f:
         for ymd in months:
             for row in ct.fetch_month(ct.APIS[kind], key, sgg["code"], ymd):
+                nm, cd = (row.get("umdNm") or "").strip(), str(row.get("umdCd") or "").strip()
+                if nm and len(cd) == 5:
+                    seen[nm] = cd
                 f.write(json.dumps(ct.normalize(row, kind, sgg), ensure_ascii=False) + "\n")
             time.sleep(0.05)
     (RAW / f"{sgg['code']}_{kind}.done").write_text("1", encoding="utf-8")
+    if seen:
+        extra = load(bi.DONG_EXTRA, {})
+        extra.setdefault(sgg["code"], {}).update(seen)
+        save(bi.DONG_EXTRA, extra)
 
 
 def step_collect():

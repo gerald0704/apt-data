@@ -44,7 +44,14 @@ def dong_codes():
         for s in json.loads(sg_file.read_text(encoding="utf-8")):
             if s.get("oldCode") in out and s["code"] not in out:
                 out[s["code"]] = out[s["oldCode"]]
+    # 실거래 자료에서 모은 동 코드 (시군구가 나뉘어 동 코드가 바뀐 곳, 예: 화성시 → 4개 구)
+    if DONG_EXTRA and DONG_EXTRA.exists():
+        for sgg, m in json.loads(DONG_EXTRA.read_text(encoding="utf-8")).items():
+            out.setdefault(sgg, {}).update(m)
     return out
+
+
+DONG_EXTRA = None  # cloud_pipeline 이 state/dong_codes.json 으로 지정
 
 
 def parse_jibun(jibun: str):
