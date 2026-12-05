@@ -1,0 +1,33 @@
+# K-apt 키가 GitHub 서버에서 되는지 바로 시험 (손으로만 실행, 수집 작업과 따로 돔)
+name: kapt-test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: K-apt 시험 조회 (압구정동 단지 목록, 래미안퍼스티지 관리비)
+        env:
+          KAPT_KEY: ${{ secrets.KAPT_KEY }}
+        run: |
+          cd scripts
+          python -u - <<'EOF'
+          import os, kapt_info as ki
+          key = os.environ["KAPT_KEY"].strip()
+          print("키 길이", len(key))
+          try:
+              cs = ki.complexes_in_dong(key, "1168011000")
+              print("단지 목록:", len(cs), "곳", cs[:2])
+              print("기본 정보:", ki.basic_summary(ki.basic(key, "A13776509")))
+              print("관리비 202610:", ki.fee_month(key, "A13776509", "202610"))
+          except ki.KaptError as e:
+              print("K-apt 오류:", e.kind, e)
+              raise SystemExit(1)
+          EOF
