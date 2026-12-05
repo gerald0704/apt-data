@@ -40,7 +40,8 @@ class KaptError(Exception):
 
 
 # 초당 요청 수 제한(429 Too Many Requests)에 걸리지 않게 요청 사이 간격 (여러 개를 동시에 보내도 함께 지킴)
-_gap = 1.0 / float(os.environ.get("KAPT_RPS", "8"))
+# K-apt는 1초에 8개씩 몰아 조회하면 몇 분간 'HTTP_ERROR'(코드 04)로 막힘 (2026-12-05 확인) → 3개로
+_gap = 1.0 / float(os.environ.get("KAPT_RPS", "3"))
 _lock = threading.Lock()
 _next = [0.0]
 
@@ -80,6 +81,12 @@ def call(op, key, params):
         if "PER_SECOND" in text and i < 7:
             time.sleep(1 + i)
             continue
+        # K-apt 서버가 바쁠 때 오는 'HTTP_ERROR'(코드 04) 등 정상 응답이 아닌 것 → 쉬었다 다시
+        # (이걸 '단지 없음'으로 받아들이면 빈 값이 저장돼 짝짓기를 놓침)
+        if '"response"' not in text and "NOT_REGISTERED" not in text and "LIMITED_NUMBER" not in text \
+                and "NO_OPENAPI_SERVICE" not in text and i < 7:
+            time.sleep((5, 15, 30, 60, 60, 60, 60)[i])  # 막힘은 몇 분 가므로 길게 쉼 (최대 약 5분)
+            continue
         break
     if "NOT_REGISTERED" in text:
         raise KaptError("인증키가 K-apt 서비스에 등록되지 않음", "key")
@@ -88,10 +95,12 @@ def call(op, key, params):
     if "NO_OPENAPI_SERVICE" in text:
         raise KaptError("API 주소가 없어짐(버전 변경?)", "key")
     try:
-        body = json.loads(text).get("response", {}).get("body", {}) or {}
+        data = json.loads(text)
     except ValueError:
-        raise KaptError(text[:80])
-    return body
+        raise KaptError(f"K-apt 응답 이상: {text[:80]}")
+    if "response" not in data:
+        raise KaptError(f"K-apt 서버 오류: {str(data.get('errMsg') or data)[:80]}")
+    return data["response"].get("body", {}) or {}
 
 
 def items_of(body):

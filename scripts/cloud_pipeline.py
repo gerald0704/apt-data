@@ -509,6 +509,12 @@ def step_kapt():
     kcache = load(KAPT_CACHE, {})
     for k in ("dong", "apt", "match", "fee"):
         kcache.setdefault(k, {})
+    if kcache.get("v") != 2:
+        # 한 번만: 예전 코드가 서버 오류를 '없음'으로 저장한 빈 값 지우기 → 다시 조회
+        kcache["apt"] = {c: a for c, a in kcache["apt"].items() if a and a.get("addr")}
+        kcache["dong"] = {b: v for b, v in kcache["dong"].items() if v}
+        kcache["match"] = {k: m for k, m in kcache["match"].items() if m}
+        kcache["v"] = 2
     ck = lambda c: f"{c['sggCode']}|{c['dong']}|{c.get('jibun', '')}"
     full = full_history_prefixes()
     rank = lambda c: full.index(c["sggCode"][:2]) if c["sggCode"][:2] in full else len(full)
@@ -531,27 +537,57 @@ def step_kapt():
         if bj:
             by_dong.setdefault(c["sggCode"] + bj, []).append(c)
     matched = 0
+    checked = 0
+    from concurrent.futures import ThreadPoolExecutor
+    W = int(os.environ.get("KAPT_WORKERS", "6"))
+
+    def fetch_dong(bjd):
+        """법정동 하나: 단지 목록 + 아직 없는 단지의 기본 정보 (여러 동을 동시에 조회)"""
+        try:
+            codes_ = kcache["dong"].get(bjd)
+            if codes_ is None:
+                codes_ = [x["kaptCode"] for x in ki.complexes_in_dong(key, bjd)]
+            apts = {code: ki.basic_summary(ki.basic(key, code)) for code in codes_ if code not in kcache["apt"]}
+            return bjd, codes_, apts
+        except ki.KaptError as e:
+            if e.kind != "other":
+                raise
+            return bjd, None, {}  # 서버 오류가 계속된 동: 저장하지 않고 다음 실행에 다시
+
+    def match_dong(bjd, cs):
+        nonlocal matched, checked
+        for c in cs:
+            want = bi.parse_jibun(c.get("jibun", ""))
+            hit = next((code for code in kcache["dong"][bjd]
+                        if want and (j := ki.jibun_of((kcache["apt"].get(code) or {}).get("addr"), c["dong"]))
+                        and bi.parse_jibun(j) == want), None)
+            kcache["match"][ck(c)] = {"kaptCode": hit} if hit else None  # None: K-apt 에 없는 단지(작은 단지 등)
+            matched += bool(hit)
+            checked += 1
+
+    items = list(by_dong.items())
     try:
-        for bjd, cs in by_dong.items():
-            if time.time() > deadline:
-                break
-            if bjd not in kcache["dong"]:
-                kcache["dong"][bjd] = [x["kaptCode"] for x in ki.complexes_in_dong(key, bjd)]
-            for code in kcache["dong"][bjd]:
-                if code not in kcache["apt"]:
-                    kcache["apt"][code] = ki.basic_summary(ki.basic(key, code))
-            for c in cs:
-                want = bi.parse_jibun(c.get("jibun", ""))
-                hit = next((code for code in kcache["dong"][bjd]
-                            if want and (j := ki.jibun_of((kcache["apt"].get(code) or {}).get("addr"), c["dong"]))
-                            and bi.parse_jibun(j) == want), None)
-                kcache["match"][ck(c)] = {"kaptCode": hit} if hit else None  # None: K-apt 에 없는 단지(작은 단지 등)
-                matched += bool(hit)
+        with ThreadPoolExecutor(W) as ex:
+            for i in range(0, len(items), W * 4):
+                if time.time() > deadline:
+                    break
+                batch = items[i:i + W * 4]
+                ok = set()
+                for bjd, codes_, apts in ex.map(lambda it: fetch_dong(it[0]), batch):
+                    if codes_ is not None:
+                        kcache["dong"][bjd] = codes_
+                        kcache["apt"].update(apts)
+                        ok.add(bjd)
+                for bjd, cs in batch:
+                    if bjd in ok:
+                        match_dong(bjd, cs)
+                if (i // (W * 4)) % 10 == 9:
+                    save(KAPT_CACHE, kcache)
     except ki.KaptError as e:
         stopped("단지 짝짓기", e)
     save(KAPT_CACHE, kcache)
-    left = sum(len(v) for v in by_dong.values())
-    log(f"[K-apt] 단지 짝짓기: 이번에 {matched}개 찾음 (짝짓기 남은 단지 약 {left}개)")
+    left = sum(len(v) for v in by_dong.values()) - checked
+    log(f"[K-apt] 단지 짝짓기: 이번에 {checked}개 확인, {matched}개 찾음 (남은 단지 약 {left}개)")
 
     # 2) 주차대수: 건축물대장에 비어 있는 단지만 (기본 정보 서비스의 상세)
     need = [c for c in cs_all if (kcache["match"].get(ck(c)) or {}).get("kaptCode")
@@ -559,12 +595,14 @@ def step_kapt():
             and bcache.get(ck(c)) and not bcache[ck(c)].get("parking")]
     n = 0
     try:
-        for c in need:
-            if time.time() > deadline:
-                break
-            m = kcache["match"][ck(c)]
-            m["parking"] = ki.parking(key, m["kaptCode"])
-            n += 1
+        with ThreadPoolExecutor(W) as ex:
+            for i in range(0, len(need), W * 10):
+                if time.time() > deadline:
+                    break
+                batch = need[i:i + W * 10]
+                for c, p in zip(batch, ex.map(lambda c: ki.parking(key, kcache["match"][ck(c)]["kaptCode"]), batch)):
+                    kcache["match"][ck(c)]["parking"] = p
+                    n += 1
     except ki.KaptError as e:
         stopped("주차대수", e)
     save(KAPT_CACHE, kcache)
@@ -598,9 +636,8 @@ def step_kapt():
         return code, e
 
     n = 0
-    from concurrent.futures import ThreadPoolExecutor
     try:
-        with ThreadPoolExecutor(int(os.environ.get("KAPT_WORKERS", "6"))) as ex:
+        with ThreadPoolExecutor(W) as ex:
             for i in range(0, len(todo), 60):
                 if time.time() > deadline:
                     break
