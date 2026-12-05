@@ -592,7 +592,7 @@ def step_kapt():
     # 2) 주차대수: 건축물대장에 비어 있는 단지만 (기본 정보 서비스의 상세)
     need = [c for c in cs_all if (kcache["match"].get(ck(c)) or {}).get("kaptCode")
             and "parking" not in kcache["match"][ck(c)]
-            and bcache.get(ck(c)) and not bcache[ck(c)].get("parking")]
+            and not (bcache.get(ck(c)) or {}).get("parking")]  # 건축물대장 기록이 없는 단지도 포함
     n = 0
     try:
         with ThreadPoolExecutor(W) as ex:
@@ -777,7 +777,8 @@ def step_enrich_and_index():
             # K-apt: 건축물대장에 주차대수가 없으면 채움 + 복도 유형, 난방 방식
             # 공용관리비: ㎡당 금액(가장 최근 달 단지 전체 합계 ÷ 단지 전체 전용면적 합)과 기준 달 → 앱이 평형 면적을 곱해 표시
             ke = kextra.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}") or {}
-            if info and ke:
+            if ke:
+                info = dict(info or {})  # 건축물대장에 기록이 없는 단지도 K-apt 자료로 채움
                 if not info.get("parking") and ke.get("parking"):
                     info["parking"] = ke["parking"]
                 if not info.get("hhld") and ke.get("hh"):
