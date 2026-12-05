@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -38,20 +39,39 @@ class KaptError(Exception):
         self.kind = kind
 
 
+# 초당 요청 수 제한(429 Too Many Requests)에 걸리지 않게 요청 사이 간격 (여러 개를 동시에 보내도 함께 지킴)
+_gap = 1.0 / float(os.environ.get("KAPT_RPS", "8"))
+_lock = threading.Lock()
+_next = [0.0]
+
+
+def _pace():
+    with _lock:
+        now = time.time()
+        t = max(now, _next[0])
+        _next[0] = t + _gap
+    if t > now:
+        time.sleep(t - now)
+
+
 def call(op, key, params):
     k = key if "%" in key else urllib.parse.quote(key, safe="")
     url = f"{BASE}/{op}?serviceKey={k}&" + urllib.parse.urlencode({**params, "_type": "json"})
     text = ""
-    for i in range(5):
+    for i in range(8):
+        _pace()
         try:
             with urllib.request.urlopen(url, timeout=20) as r:
                 text = r.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as e:
             text = e.read().decode("utf-8", errors="replace")
-            if e.code in (502, 503, 504) and i < 4:
+            if e.code == 429 and "LIMITED_NUMBER" not in text and i < 7:  # 초당 한도 → 쉬었다 다시
+                time.sleep(3 + i * 3)
+                continue
+            if e.code in (502, 503, 504) and i < 7:
                 time.sleep(2 + i * 3)
                 continue
-        if "PER_SECOND" in text and i < 4:
+        if "PER_SECOND" in text and i < 7:
             time.sleep(1 + i)
             continue
         break
