@@ -1,0 +1,57 @@
+# K-apt(공동주택관리정보시스템) 자료를 매시간 따로 채움 — 실거래 수집(daily-collect)과 동시에 돎
+#  단지 짝짓기 → 빈 주차대수·세대수 → 복도·난방 → 공용관리비(최신 달)
+#  state/kapt_cache.json 만 저장 (앱 자료 반영은 daily-collect 의 index 단계가 이 파일을 읽어서 함)
+name: kapt-fill
+
+on:
+  schedule:
+    - cron: "47 * * * *"    # 매시 47분
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kapt-fill
+  cancel-in-progress: false
+
+jobs:
+  kapt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 저장용 설정
+        run: |
+          git config user.name "apt-data-bot"
+          git config user.email "apt-data-bot@users.noreply.github.com"
+
+      - name: K-apt 조회 (50분, 15분마다 중간 저장)
+        env:
+          APT_SITE: ${{ github.workspace }}
+          KAPT_KEY: ${{ secrets.KAPT_KEY }}
+          KAPT_MINUTES: "50"
+          KAPT_WORKERS: "3"
+        run: python -u scripts/cloud_pipeline.py kapt
+
+      - name: 결과 올리기
+        if: always()
+        run: |
+          git add state/kapt_cache.json
+          if git diff --cached --quiet; then
+            echo "바뀐 내용 없음"
+            exit 0
+          fi
+          git commit -q -m "K-apt 자동 갱신 ($(date -u +%Y-%m-%d))"
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase -X theirs && git push -q && exit 0
+            sleep 10
+          done
+          exit 1
