@@ -183,9 +183,17 @@ def step_collect():
                if s["code"] not in bs.EXCLUDE_SGG and needs_work(s["code"], progress.get(s["code"], {}))
                and (not only or s["code"][:2] in only)]
     # 지역 파일이 아예 없는 곳(앱에 안 보이는 곳)을 가장 먼저,
-    # 그다음 3년치가 아직 안 끝난 지역, 그다음 짧은 기간만 있는 지역부터 늘림 (3년 → 10년 → 2006년~)
+    # 그다음 3년치가 아직 안 끝난 지역, 그다음 기간을 늘릴 지역은
+    # state/config.json 의 full_history_prefixes 에 적힌 순서대로 (예: 서울 → 경기 → 나머지),
+    # 같은 시도 안에서는 짧은 기간만 있는 지역부터 늘림
+    full = full_history_prefixes()
+
+    def rank(code):
+        return full.index(code[:2]) if code[:2] in full else len(full)
+
     targets.sort(key=lambda s: ((ROOT / "regions" / f"{s['code']}.json").exists(),
                                 bool(progress.get(s["code"], {}).get("rent")),
+                                rank(s["code"]),
                                 progress.get(s["code"], {}).get("months", 0), s["code"]))
     log(f"[실거래] 남은 시군구 {len(targets)}곳 (3년치 기간 {MONTHS[0]}~{MONTHS[-1]}, "
         f"10년치 대상 시도 {','.join(ten_year_prefixes())}, 2006년~ 대상 시도 {','.join(full_history_prefixes())})")
@@ -560,7 +568,7 @@ def step_enrich_and_index():
     # 갱신 표시는 '날짜 시각'(한국시간): 앱은 이 값이 바뀌면 지역 파일을 새로 받음 (같은 날 여러 번 갱신돼도 반영)
     from datetime import datetime, timezone
     stamp = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
-    save(ROOT / "index.json", {"updated": stamp, "period": "최근 3년 (서울, 경기는 2006년부터)", "regions": index})
+    save(ROOT / "index.json", {"updated": stamp, "period": "2006년부터 (서울 → 경기 → 전국 순으로 채우는 중)", "regions": index})
     done = sum(1 for p in progress.values() if p.get("rent"))
     ten = sum(1 for c, p in progress.items() if p.get("months", 0) >= 120)
     log(f"[목록] 10년치 완료 시군구 {ten}곳")
