@@ -455,7 +455,7 @@ def fee_entry(v):
 
 
 def kapt_extra_map(kcache):
-    """K-apt 기록 → {'시군구|동|지번': {parking, hall, heat, feeM2, feeYm}}
+    """K-apt 기록 → {'시군구|동|지번': {parking, hall, heat, hh(세대수), feeM2, feeYm}}
     feeM2: 가장 최근 달 단지 전체 공용관리비 ÷ 단지 전체 전용면적 합 (원/㎡·월, K-apt 값 그대로).
     앱은 이 값에 고른 평형의 전용면적을 곱해 평형별 관리비 근사값을 보여 줌"""
     out = {}
@@ -466,7 +466,7 @@ def kapt_extra_map(kcache):
         e = {}
         if m.get("parking"):
             e["parking"] = m["parking"]
-        for f in ("hall", "heat"):
+        for f in ("hall", "heat", "hh"):
             if a.get(f):
                 e[f] = a[f]
         fe = fee_entry(kcache.get("fee", {}).get(m["kaptCode"]))
@@ -724,6 +724,8 @@ def step_enrich_and_index():
             if info and ke:
                 if not info.get("parking") and ke.get("parking"):
                     info["parking"] = ke["parking"]
+                if not info.get("hhld") and ke.get("hh"):
+                    info["hhld"] = ke["hh"]  # 건축물대장에 세대수가 없으면 K-apt 세대수
                 for fld in ("hall", "heat", "feeM2", "feeYm"):
                     if ke.get(fld):
                         info[fld] = ke[fld]
