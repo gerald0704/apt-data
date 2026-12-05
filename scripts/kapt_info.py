@@ -170,7 +170,7 @@ def fee_month(key, kapt_code, ym):
 
 
 def basic_summary(b):
-    """기본 정보에서 쓰는 항목만: 주소, 이름, 복도 유형, 난방 방식, 면적(관리비 ㎡당 계산용)"""
+    """기본 정보에서 쓰는 항목만: 주소, 이름, 복도 유형, 난방 방식, 전용면적 합(관리비 ㎡당 계산용)"""
     def f(*names):
         for n in names:
             try:
@@ -181,12 +181,14 @@ def basic_summary(b):
                 pass
         return None
     hh = f("kaptdaCnt", "hoCnt")
+    area = f("privArea")  # 단지 전체 세대 전용면적 합(㎡): 공용관리비 ㎡당 금액 계산용
     return {
+        "area": round(area, 2) if area else None,
         "addr": b.get("kaptAddr"), "name": b.get("kaptName"),
         "hall": (b.get("codeHallNm") or "").strip() or None,     # 계단식 / 복도식 / 혼합식
         "heat": (b.get("codeHeatNm") or "").strip() or None,     # 개별난방 / 지역난방 / 중앙난방
-        "hh": int(hh) if hh else None,                            # 세대수 (관리비 세대당 금액 계산용)
-        # 전용면적 구간별 세대수 (60㎡ 이하 / 60~85 / 85~135 / 135 초과): 평형이 섞였는지 확인용
+        "hh": int(hh) if hh else None,                            # 세대수
+        # 전용면적 구간별 세대수 (60㎡ 이하 / 60~85 / 85~135 / 135 초과)
         "bands": {k: int(float(v)) for k, v in b.items()
                   if k.startswith("kaptMparea") and str(v or "").replace(".", "", 1).isdigit() and float(v) > 0},
     }

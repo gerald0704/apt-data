@@ -429,42 +429,31 @@ def step_official():
 # ---------------------------------------------------------------- K-apt (주차대수 보충, 복도·난방, 공용관리비)
 
 KAPT_CACHE = STATE / "kapt_cache.json"
-FEE_MONTHS = 12   # 공용관리비 평균 기간
 FEE_LAG = 3       # K-apt 관리비는 약 3개월 늦게 올라옴 (12월에 9월치까지)
+FEE_BACK = 3      # 그 달 자료가 없으면 몇 달 전까지 거슬러 찾을지
 
 
-def fee_window():
-    """최근 12개월 (예: 2026년 12월 → 202510 ~ 202609). 달이 바뀌면 저절로 한 달씩 밀림"""
+def fee_months():
+    """관리비를 찾아볼 달, 최신부터 (예: 2026년 12월 → 202609, 202608, 202607). 달이 바뀌면 저절로 밀림"""
     t = date.today()
     end = t.year * 12 + t.month - 1 - FEE_LAG
-    return [f"{m // 12}{m % 12 + 1:02d}" for m in range(end - FEE_MONTHS + 1, end + 1)]
+    return [f"{m // 12}{m % 12 + 1:02d}" for m in range(end, end - FEE_BACK, -1)]
 
 
-def complex_areas(c, groups=None):
-    """단지의 전용면적 종류. 공시가격 목록(단지 안 모든 호)이 있으면 그것, 없으면 실거래 면적"""
-    o = c.get("o") or {}
-    if o.get("a"):
-        return [r[0] for r in o["a"]]
-    if groups:
-        return [g["a"] for g in groups if g.get("a")]
-    return [r[1] for r in (c.get("g") or []) if len(r) > 1 and isinstance(r[1], (int, float))]
-
-
-def one_size(areas, bands=None):
-    """평형이 모두 같은지: True(같음) / False(섞임) / None(알 수 없음)
-    전용면적 차이 1㎡ 이내는 같은 평형으로 봄 (예: 84.97㎡ 와 84.99㎡). K-apt 면적 구간이 둘 이상이면 섞임"""
-    if bands and len([v for v in bands.values() if v]) > 1:
-        return False
-    if not areas:
-        return None
-    return max(areas) - min(areas) <= 1.0
+def fee_entry(v):
+    """kapt_cache 의 관리비 기록 {ym, v, tried}. 예전 형식 {년월: 합계} 은 가장 최근 달로 바꿈"""
+    if not v:
+        return {}
+    if "tried" in v or "v" in v:
+        return v
+    got = sorted((ym, x) for ym, x in v.items() if x)
+    return {"ym": got[-1][0], "v": got[-1][1]} if got else {}
 
 
 def kapt_extra_map(kcache):
-    """K-apt 기록 → {'시군구|동|지번': {parking, hall, heat, feeTotal, feeN, hh, bands}}
-    feeTotal: 단지 전체 월 공용관리비 (원, K-apt 값 그대로 최근 12개월 평균). 세대당 금액은
-    평형이 모두 같은 단지만 반영 단계에서 feeTotal ÷ 세대수로 씀 (면적으로 나누는 추정은 안 함)"""
-    win = set(fee_window())
+    """K-apt 기록 → {'시군구|동|지번': {parking, hall, heat, feeM2, feeYm}}
+    feeM2: 가장 최근 달 단지 전체 공용관리비 ÷ 단지 전체 전용면적 합 (원/㎡·월, K-apt 값 그대로).
+    앱은 이 값에 고른 평형의 전용면적을 곱해 평형별 관리비 근사값을 보여 줌"""
     out = {}
     for k, m in kcache.get("match", {}).items():
         if not m:
@@ -476,12 +465,10 @@ def kapt_extra_map(kcache):
         for f in ("hall", "heat"):
             if a.get(f):
                 e[f] = a[f]
-        vals = [v for ym, v in (kcache.get("fee", {}).get(m["kaptCode"]) or {}).items() if ym in win and v]
-        if len(vals) >= 3:
-            e["feeTotal"] = round(sum(vals) / len(vals))
-            e["feeN"] = len(vals)  # 평균에 쓴 달 수
-            e["hh"] = a.get("hh")
-            e["bands"] = a.get("bands") or {}
+        fe = fee_entry(kcache.get("fee", {}).get(m["kaptCode"]))
+        if fe.get("v") and a.get("area"):
+            e["feeM2"] = round(fe["v"] / a["area"], 1)
+            e["feeYm"] = fe["ym"]
         if e:
             out[k] = e
     return out
@@ -560,34 +547,46 @@ def step_kapt():
     save(KAPT_CACHE, kcache)
     log(f"[K-apt] 주차대수: 이번에 {n}개 조회 (남은 {len(need) - n}개)")
 
-    # 3) 공용관리비: 평형이 하나뿐인 단지만 (섞인 단지는 앱에 안 보여 주므로 받지 않음)
-    #    최근 12개월, 이미 받은 달은 건너뜀 (매달 새 달 하나씩만 추가로 받음), 여러 달을 동시에 조회
-    win = fee_window()
+    # 3) 공용관리비: 짝지은 단지 모두, 가장 최근 달 하나만 (단지 전체 합계 + 단지 전체 전용면적 합)
+    #    달이 바뀌어 새 달 자료가 나올 때마다 다시 받음 (매달 갱신), 여러 단지를 동시에 조회
+    months = fee_months()
     codes_fee = list(dict.fromkeys(m["kaptCode"] for c in cs_all
-                                   if (m := kcache["match"].get(ck(c))) and m.get("kaptCode")
-                                   and one_size(complex_areas(c), (kcache["apt"].get(m["kaptCode"]) or {}).get("bands")) is not False))
+                                   if (m := kcache["match"].get(ck(c))) and m.get("kaptCode")))
+    for code in codes_fee:
+        kcache["fee"][code] = fee_entry(kcache["fee"].get(code))
+    todo = [code for code in codes_fee if kcache["fee"][code].get("tried") != months[0]]
+
+    def one(code):
+        a = kcache["apt"].get(code) or {}
+        if "area" not in a:  # 전용면적 합을 받기 전에 저장된 기본 정보 → 다시 받음
+            a = kcache["apt"][code] = ki.basic_summary(ki.basic(key, code))
+        e = dict(kcache["fee"].get(code) or {})
+        for ym in months:
+            if e.get("ym") and ym <= e["ym"]:
+                break  # 이미 가진 자료보다 오래된 달은 볼 필요 없음
+            v = ki.fee_month(key, code, ym)
+            if v:
+                e.update(ym=ym, v=v)
+                break
+        e["tried"] = months[0]
+        return code, e
+
     n = 0
     from concurrent.futures import ThreadPoolExecutor
     try:
         with ThreadPoolExecutor(int(os.environ.get("KAPT_WORKERS", "6"))) as ex:
-            for code in codes_fee:
+            for i in range(0, len(todo), 60):
                 if time.time() > deadline:
                     break
-                got = kcache["fee"].setdefault(code, {})
-                for ym in list(got):
-                    if ym not in win:
-                        del got[ym]  # 12개월보다 오래된 달은 지움
-                todo = [ym for ym in win if ym not in got]
-                for ym, v in zip(todo, ex.map(lambda ym: ki.fee_month(key, code, ym), todo)):
-                    got[ym] = v
+                for code, e in ex.map(one, todo[i:i + 60]):
+                    kcache["fee"][code] = e
                     n += 1
-                if n and n % 100 < len(todo):
-                    save(KAPT_CACHE, kcache)
+                save(KAPT_CACHE, kcache)
     except ki.KaptError as e:
         stopped("공용관리비", e)
     save(KAPT_CACHE, kcache)
-    done = sum(1 for code in codes_fee if all(ym in kcache["fee"].get(code, {}) for ym in win))
-    log(f"[K-apt] 공용관리비: 이번에 {n}개월치 조회, 12개월 다 받은 단지 {done}/{len(codes_fee)}개 ({win[0]}~{win[-1]})")
+    have = sum(1 for code in codes_fee if kcache["fee"][code].get("v"))
+    log(f"[K-apt] 공용관리비: 이번에 {n}개 단지 조회 (남은 {len(todo) - n}개), 자료 있는 단지 {have}/{len(codes_fee)}개 ({months[0]} 기준)")
     checkpoint("K-apt")
     return matched + n
 
@@ -703,8 +702,6 @@ def step_enrich_and_index():
         if code in bs.EXCLUDE_SGG:
             continue
         items = json.loads(f.read_text(encoding="utf-8"))
-        # 실거래 면적 묶음 (공시가격 목록이 없는 단지의 평형 확인용, 단지 id 순서)
-        groups = (load(ROOT / "details" / f"{code}.json", {}) or {}).get("groups") or [] if kextra else []
         changed = False
         extra = {}  # buildings/{코드}.json: 단지 상세를 열 때만 받는 건축물대장 추가 정보
         for s in items:
@@ -715,19 +712,14 @@ def step_enrich_and_index():
             # 앱이 처음에 받는 요약 파일에는 화면에 쓰는 항목만 (나머지는 state/building_cache.json 에 기록으로 보관)
             info = {k: v for k, v in info.items() if k in INFO_KEYS} if info else info
             # K-apt: 건축물대장에 주차대수가 없으면 채움 + 복도 유형, 난방 방식
-            # 공용관리비: 평형이 모두 같은 단지만, 단지 전체 금액(12개월 평균) ÷ 세대수 = 세대당 월 공용관리비
+            # 공용관리비: ㎡당 금액(가장 최근 달 단지 전체 합계 ÷ 단지 전체 전용면적 합)과 기준 달 → 앱이 평형 면적을 곱해 표시
             ke = kextra.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}") or {}
             if info and ke:
                 if not info.get("parking") and ke.get("parking"):
                     info["parking"] = ke["parking"]
-                for fld in ("hall", "heat"):
+                for fld in ("hall", "heat", "feeM2", "feeYm"):
                     if ke.get(fld):
                         info[fld] = ke[fld]
-                hh = ke.get("hh") or info.get("hhld")
-                gi = groups[int(s["id"])] if str(s.get("id", "")).isdigit() and int(s["id"]) < len(groups) else None
-                if ke.get("feeTotal") and hh and one_size(complex_areas(s, gi), ke.get("bands")) is True:
-                    info["fee"] = round(ke["feeTotal"] / hh)   # 원/월, 세대당
-                    info["feeN"] = ke["feeN"]                   # 평균에 쓴 달 수
             if info and s.get("info") != info:
                 s["info"] = info
                 changed = True
