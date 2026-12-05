@@ -153,12 +153,15 @@ def basic_summary(b):
             except (TypeError, ValueError):
                 pass
         return None
+    hh = f("kaptdaCnt", "hoCnt")
     return {
         "addr": b.get("kaptAddr"), "name": b.get("kaptName"),
         "hall": (b.get("codeHallNm") or "").strip() or None,     # 계단식 / 복도식 / 혼합식
         "heat": (b.get("codeHeatNm") or "").strip() or None,     # 개별난방 / 지역난방 / 중앙난방
-        "priv": f("privArea"),                                    # 단지 전용면적 합계 ㎡
-        "marea": f("kaptMarea"),                                  # 관리비 부과면적 ㎡
+        "hh": int(hh) if hh else None,                            # 세대수 (관리비 세대당 금액 계산용)
+        # 전용면적 구간별 세대수 (60㎡ 이하 / 60~85 / 85~135 / 135 초과): 평형이 섞였는지 확인용
+        "bands": {k: int(float(v)) for k, v in b.items()
+                  if k.startswith("kaptMparea") and str(v or "").replace(".", "", 1).isdigit() and float(v) > 0},
     }
 
 
