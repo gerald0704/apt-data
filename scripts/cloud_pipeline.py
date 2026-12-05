@@ -426,77 +426,144 @@ def step_official():
     return n
 
 
-# ---------------------------------------------------------------- K-apt 주차대수 (건축물대장에 주차가 빈 단지만)
+# ---------------------------------------------------------------- K-apt (주차대수 보충, 복도·난방, 공용관리비)
 
 KAPT_CACHE = STATE / "kapt_cache.json"
+FEE_MONTHS = 12   # 공용관리비 평균 기간
+FEE_LAG = 3       # K-apt 관리비는 약 3개월 늦게 올라옴 (12월에 9월치까지)
 
 
-def kapt_parking_map(kcache):
-    """K-apt 기록 → {'시군구|동|지번': 주차대수}"""
-    return {k: v["parking"] for k, v in kcache.get("match", {}).items() if v and v.get("parking")}
+def fee_window():
+    """최근 12개월 (예: 2026년 12월 → 202510 ~ 202609). 달이 바뀌면 저절로 한 달씩 밀림"""
+    t = date.today()
+    end = t.year * 12 + t.month - 1 - FEE_LAG
+    return [f"{m // 12}{m % 12 + 1:02d}" for m in range(end - FEE_MONTHS + 1, end + 1)]
+
+
+def kapt_extra_map(kcache):
+    """K-apt 기록 → {'시군구|동|지번': {parking, hall, heat, fee}}
+    fee: 전용면적 1㎡당 월 공용관리비(원, 최근 12개월 평균) → 앱에서 평형별 금액 = fee × 전용면적"""
+    win = set(fee_window())
+    out = {}
+    for k, m in kcache.get("match", {}).items():
+        if not m:
+            continue
+        a = kcache.get("apt", {}).get(m["kaptCode"]) or {}
+        e = {}
+        if m.get("parking"):
+            e["parking"] = m["parking"]
+        for f in ("hall", "heat"):
+            if a.get(f):
+                e[f] = a[f]
+        vals = [v for ym, v in (kcache.get("fee", {}).get(m["kaptCode"]) or {}).items() if ym in win and v]
+        area = a.get("priv") or a.get("marea")
+        if len(vals) >= 3 and area:
+            e["fee"] = round(sum(vals) / len(vals) / area)
+            e["feeN"] = len(vals)  # 평균에 쓴 달 수
+        if e:
+            out[k] = e
+    return out
 
 
 def step_kapt():
-    deadline = time.time() + minutes("KAPT_MINUTES", 30)
+    deadline = time.time() + minutes("KAPT_MINUTES", 10)
     key = (os.environ.get("KAPT_KEY") or "").strip()
     if not key:
         log("[K-apt] 건너뜀 (KAPT_KEY 없음)")
         return 0
     codes = bi.dong_codes()
     bcache = load(bi.CACHE_FILE, {})
-    # kcache: dong {법정동10자리: [단지코드...]}, apt {단지코드: {addr, jibun}}, match {단지키: {kaptCode, parking}}
-    kcache = load(KAPT_CACHE, {"dong": {}, "apt": {}, "match": {}})
+    # dong {법정동10자리: [단지코드]}, apt {단지코드: 기본 정보 요약}, match {단지키: {kaptCode, parking}}, fee {단지코드: {년월: 합계}}
+    kcache = load(KAPT_CACHE, {})
+    for k in ("dong", "apt", "match", "fee"):
+        kcache.setdefault(k, {})
     ck = lambda c: f"{c['sggCode']}|{c['dong']}|{c.get('jibun', '')}"
-    # 대상: 건축물대장 정보는 있는데 주차대수가 빈 단지, 아직 K-apt 에서 찾아보지 않은 것
-    targets = [c for c in all_complexes()
-               if bcache.get(ck(c)) and not bcache[ck(c)].get("parking") and ck(c) not in kcache["match"]]
+    full = full_history_prefixes()
+    rank = lambda c: full.index(c["sggCode"][:2]) if c["sggCode"][:2] in full else len(full)
+    cs_all = sorted(all_complexes(), key=rank)  # 서울 → 경기 → 나머지
+
+    def stopped(name, e):
+        if e.kind == "key":
+            log(f"[K-apt] {name}: {e} - 공공데이터포털 활용신청 확인")
+        elif e.kind == "quota":
+            log(f"[K-apt] {name}: 하루 한도 - 내일 이어서")
+        else:
+            log(f"[K-apt] {name}: 오류 {e}")
+
+    # 1) 단지 짝짓기 (단지 목록 서비스 + 기본 정보 서비스)
     by_dong = {}
-    for c in targets:
+    for c in cs_all:
+        if ck(c) in kcache["match"]:
+            continue
         bj = codes.get(c["sggCode"], {}).get(c["dong"]) or codes.get(c["sggCode"], {}).get(c["dong"].split(" ")[0])
         if bj:
             by_dong.setdefault(c["sggCode"] + bj, []).append(c)
-    log(f"[K-apt] 주차대수가 빈 단지 {len(targets)}개 (법정동 {len(by_dong)}곳)")
-    n = 0
+    matched = 0
     try:
         for bjd, cs in by_dong.items():
             if time.time() > deadline:
-                log("[K-apt] 시간 제한 - 다음에 이어서")
                 break
             if bjd not in kcache["dong"]:
                 kcache["dong"][bjd] = [x["kaptCode"] for x in ki.complexes_in_dong(key, bjd)]
-            # 이 동의 K-apt 단지 주소 → 지번 (한 번 찾으면 기록)
             for code in kcache["dong"][bjd]:
                 if code not in kcache["apt"]:
-                    b = ki.basic(key, code)
-                    kcache["apt"][code] = {"addr": b.get("kaptAddr"), "name": b.get("kaptName")}
+                    kcache["apt"][code] = ki.basic_summary(ki.basic(key, code))
             for c in cs:
                 want = bi.parse_jibun(c.get("jibun", ""))
-                hit = None
-                for code in kcache["dong"][bjd]:
-                    a = kcache["apt"].get(code) or {}
-                    j = ki.jibun_of(a.get("addr"), c["dong"])
-                    if want and j and bi.parse_jibun(j) == want:
-                        hit = code
-                        break
-                if not hit:
-                    kcache["match"][ck(c)] = None  # K-apt 에 없는 단지 (의무관리 대상이 아닌 작은 단지 등)
-                    continue
-                kcache["match"][ck(c)] = {"kaptCode": hit, "parking": ki.parking(key, hit)}
-                n += 1
-            if n and n % 100 == 0:
-                save(KAPT_CACHE, kcache)
-                checkpoint(f"K-apt {n}개")
+                hit = next((code for code in kcache["dong"][bjd]
+                            if want and (j := ki.jibun_of((kcache["apt"].get(code) or {}).get("addr"), c["dong"]))
+                            and bi.parse_jibun(j) == want), None)
+                kcache["match"][ck(c)] = {"kaptCode": hit} if hit else None  # None: K-apt 에 없는 단지(작은 단지 등)
+                matched += bool(hit)
     except ki.KaptError as e:
-        if e.kind == "key":
-            log(f"[K-apt] 중단: {e} - 공공데이터포털에서 'K-apt 단지 목록·기본 정보 서비스' 활용신청 확인")
-        elif e.kind == "quota":
-            log("[K-apt] 하루 한도 - 내일 이어서")
-        else:
-            log(f"[K-apt] 오류: {e}")
+        stopped("단지 짝짓기", e)
     save(KAPT_CACHE, kcache)
-    filled = sum(1 for c in targets if kcache["match"].get(ck(c), {}) and kcache["match"][ck(c)].get("parking"))
-    log(f"[K-apt] 이번에 {n}개 단지 확인, 주차대수 채운 단지 {filled}개")
-    return n
+    left = sum(len(v) for v in by_dong.values())
+    log(f"[K-apt] 단지 짝짓기: 이번에 {matched}개 찾음 (짝짓기 남은 단지 약 {left}개)")
+
+    # 2) 주차대수: 건축물대장에 비어 있는 단지만 (기본 정보 서비스의 상세)
+    need = [c for c in cs_all if (kcache["match"].get(ck(c)) or {}).get("kaptCode")
+            and "parking" not in kcache["match"][ck(c)]
+            and bcache.get(ck(c)) and not bcache[ck(c)].get("parking")]
+    n = 0
+    try:
+        for c in need:
+            if time.time() > deadline:
+                break
+            m = kcache["match"][ck(c)]
+            m["parking"] = ki.parking(key, m["kaptCode"])
+            n += 1
+    except ki.KaptError as e:
+        stopped("주차대수", e)
+    save(KAPT_CACHE, kcache)
+    log(f"[K-apt] 주차대수: 이번에 {n}개 조회 (남은 {len(need) - n}개)")
+
+    # 3) 공용관리비: 최근 12개월, 이미 받은 달은 건너뜀 (매달 새 달 하나씩만 추가로 받음)
+    win = fee_window()
+    codes_fee = list(dict.fromkeys(m["kaptCode"] for c in cs_all
+                                   if (m := kcache["match"].get(ck(c))) and m.get("kaptCode")))
+    n = 0
+    try:
+        for code in codes_fee:
+            if time.time() > deadline:
+                break
+            got = kcache["fee"].setdefault(code, {})
+            for ym in list(got):
+                if ym not in win:
+                    del got[ym]  # 12개월보다 오래된 달은 지움
+            for ym in win:
+                if ym not in got:
+                    got[ym] = ki.fee_month(key, code, ym)
+                    n += 1
+            if n and n % 50 == 0:
+                save(KAPT_CACHE, kcache)
+    except ki.KaptError as e:
+        stopped("공용관리비", e)
+    save(KAPT_CACHE, kcache)
+    done = sum(1 for code in codes_fee if all(ym in kcache["fee"].get(code, {}) for ym in win))
+    log(f"[K-apt] 공용관리비: 이번에 {n}개월치 조회, 12개월 다 받은 단지 {done}/{len(codes_fee)}개 ({win[0]}~{win[-1]})")
+    checkpoint("K-apt")
+    return matched + n
 
 
 # ---------------------------------------------------------------- 지도 이름 (카카오맵에 보이는 단지 이름)
@@ -600,7 +667,7 @@ def step_enrich_and_index():
     bcache = load(bi.CACHE_FILE, {})
     ocache = load(op.CACHE, {})
     ncache = load(NAME_CACHE, {})
-    kparking = kapt_parking_map(load(KAPT_CACHE, {}))
+    kextra = kapt_extra_map(load(KAPT_CACHE, {}))
     progress = load(PROGRESS, {})
     sgg_map = {s["code"]: s for s in ct.load_sigungu()}
     years = (date.today().year, date.today().year - 1)
@@ -619,10 +686,14 @@ def step_enrich_and_index():
                 extra[f"{s['dong']}|{s.get('jibun', '')}"] = ex
             # 앱이 처음에 받는 요약 파일에는 화면에 쓰는 항목만 (나머지는 state/building_cache.json 에 기록으로 보관)
             info = {k: v for k, v in info.items() if k in INFO_KEYS} if info else info
-            # 건축물대장에 주차대수가 없으면 K-apt 주차대수로 채움
-            kp = kparking.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}")
-            if info and not info.get("parking") and kp:
-                info["parking"] = kp
+            # K-apt: 건축물대장에 주차대수가 없으면 채움 + 복도 유형, 난방 방식, 공용관리비(전용㎡당 월 평균)
+            ke = kextra.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}") or {}
+            if info and ke:
+                if not info.get("parking") and ke.get("parking"):
+                    info["parking"] = ke["parking"]
+                for f in ("hall", "heat", "fee", "feeN"):
+                    if ke.get(f):
+                        info[f] = ke[f]
             if info and s.get("info") != info:
                 s["info"] = info
                 changed = True

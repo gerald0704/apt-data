@@ -59,8 +59,8 @@ jobs:
           BUILDING_RPS: "6"
           OFFICIAL_MINUTES: "30"
           NAMES_MINUTES: "5"
-          KAPT_MINUTES: "5"
-        # 기본 단계: 실거래 → 건축물대장 → 지도 이름 → K-apt 주차대수(건축물대장에 빈 단지만) → 반영
+          KAPT_MINUTES: "10"
+        # 기본 단계: 실거래 → 건축물대장 → 지도 이름 → K-apt(단지 짝짓기, 빈 주차대수, 복도·난방, 공용관리비 12개월) → 반영
         # 공시가격(브이월드)은 해외 접속이 막혀 PC에서 따로 조회해 올림
         run: python -u scripts/cloud_pipeline.py ${{ github.event.inputs.steps || 'collect building names kapt index' }}
 

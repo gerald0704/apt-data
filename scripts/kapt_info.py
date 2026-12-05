@@ -23,6 +23,11 @@ BASE = "https://apis.data.go.kr/1613000"
 LIST_OP = "AptListService4/getLegaldongAptList4"
 BASS_OP = "AptBasisInfoServiceV5/getAphusBassInfoV5"
 DTL_OP = "AptBasisInfoServiceV5/getAphusDtlInfoV5"
+# 공용관리비 (국토교통부_공동주택 공용관리비 정보제공 서비스): 항목마다 따로, 한 번에 한 단지·한 달치
+FEE_SVC = "AptCmnuseManageCostServiceV3"
+FEE_OPS = ["LaborCost", "Taxdue", "ClothingCost", "EtcCost", "CleaningCost", "GuardCost", "ElevatorMntncCost",
+           "HomeNetworkMntncCost", "RepairsCost", "FacilityMntncCost", "SafetyCheckUpCost",
+           "DisasterPreventionCost", "ConsignManageFee"]
 
 
 class KaptError(Exception):
@@ -120,6 +125,43 @@ def parking(key, kapt_code):
     return total if found and total > 0 else None
 
 
+def fee_month(key, kapt_code, ym):
+    """한 달 공용관리비 합계(원, 단지 전체). 자료가 없는 달은 None"""
+    total, found = 0, False
+    for op in FEE_OPS:
+        rows = items_of(call(f"{FEE_SVC}/getHsmp{op}InfoV3", key, {"kaptCode": kapt_code, "searchDate": ym}))
+        for r in rows:
+            for k, v in r.items():
+                if k in ("kaptCode", "kaptName") or v is None:
+                    continue
+                try:
+                    total += int(float(v))
+                    found = True
+                except (TypeError, ValueError):
+                    pass
+    return total if found else None
+
+
+def basic_summary(b):
+    """기본 정보에서 쓰는 항목만: 주소, 이름, 복도 유형, 난방 방식, 면적(관리비 ㎡당 계산용)"""
+    def f(*names):
+        for n in names:
+            try:
+                v = float(b.get(n))
+                if v > 0:
+                    return v
+            except (TypeError, ValueError):
+                pass
+        return None
+    return {
+        "addr": b.get("kaptAddr"), "name": b.get("kaptName"),
+        "hall": (b.get("codeHallNm") or "").strip() or None,     # 계단식 / 복도식 / 혼합식
+        "heat": (b.get("codeHeatNm") or "").strip() or None,     # 개별난방 / 지역난방 / 중앙난방
+        "priv": f("privArea"),                                    # 단지 전용면적 합계 ㎡
+        "marea": f("kaptMarea"),                                  # 관리비 부과면적 ㎡
+    }
+
+
 if __name__ == "__main__":
     from pathlib import Path
     key = os.environ.get("KAPT_KEY") or (Path(__file__).resolve().parents[2] / "data-collector" / "kapt_key.txt").read_text(encoding="utf-8-sig").strip()
@@ -132,3 +174,5 @@ if __name__ == "__main__":
         if mark:
             print("   상세:", json.dumps(items_of(call(DTL_OP, key, {"kaptCode": c["kaptCode"]})), ensure_ascii=False)[:800])
             print("   주차대수:", parking(key, c["kaptCode"]))
+            print("   기본 요약:", basic_summary(b))
+            print("   2026년 9월 공용관리비 합계:", fee_month(key, c["kaptCode"], "202609"))
