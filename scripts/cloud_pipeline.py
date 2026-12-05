@@ -429,12 +429,16 @@ def step_official():
 # ---------------------------------------------------------------- K-apt (주차대수 보충, 복도·난방, 공용관리비)
 
 KAPT_CACHE = STATE / "kapt_cache.json"
-FEE_LAG = 3       # K-apt 관리비는 약 3개월 늦게 올라옴 (12월에 9월치까지)
-FEE_BACK = 3      # 그 달 자료가 없으면 몇 달 전까지 거슬러 찾을지
+# 공용관리비 갱신 규칙
+#  - 매일 한 번, 단지마다 '가진 자료보다 새로운 달'이 올라왔는지 확인 (보통 약 3개월 늦게 올라옴)
+#  - 가장 빠르면 2개월 전 달부터 찾아봄 → 새 달이 나오면 그 달로 바꾸고 기준 달(feeYm)도 함께 바뀜
+#  - 아직 안 올라온 달은 1번만 물어보고 넘어감 (다음 날 다시 확인)
+FEE_LAG = 2       # 가장 빠르게 올라올 수 있는 달 (12월이면 10월치)
+FEE_BACK = 5      # 자료가 하나도 없는 단지는 몇 달 전까지 거슬러 찾을지
 
 
 def fee_months():
-    """관리비를 찾아볼 달, 최신부터 (예: 2026년 12월 → 202609, 202608, 202607). 달이 바뀌면 저절로 밀림"""
+    """관리비를 찾아볼 달, 최신부터 (예: 2026년 12월 → 202610, 202609, … 202606). 달이 바뀌면 저절로 밀림"""
     t = date.today()
     end = t.year * 12 + t.month - 1 - FEE_LAG
     return [f"{m // 12}{m % 12 + 1:02d}" for m in range(end, end - FEE_BACK, -1)]
@@ -548,13 +552,16 @@ def step_kapt():
     log(f"[K-apt] 주차대수: 이번에 {n}개 조회 (남은 {len(need) - n}개)")
 
     # 3) 공용관리비: 짝지은 단지 모두, 가장 최근 달 하나만 (단지 전체 합계 + 단지 전체 전용면적 합)
-    #    달이 바뀌어 새 달 자료가 나올 때마다 다시 받음 (매달 갱신), 여러 단지를 동시에 조회
+    #    매일 새 달이 올라왔는지 확인해 나오면 바로 바꿈 (매달 갱신, 기준 달도 같이), 여러 단지를 동시에 조회
     months = fee_months()
     codes_fee = list(dict.fromkeys(m["kaptCode"] for c in cs_all
                                    if (m := kcache["match"].get(ck(c))) and m.get("kaptCode")))
     for code in codes_fee:
         kcache["fee"][code] = fee_entry(kcache["fee"].get(code))
-    todo = [code for code in codes_fee if kcache["fee"][code].get("tried") != months[0]]
+    today = date.today().isoformat()
+    # 오늘 아직 확인 안 했고, 가진 자료가 가장 빠른 달보다 오래된 단지만
+    todo = [code for code in codes_fee
+            if kcache["fee"][code].get("tried") != today and (kcache["fee"][code].get("ym") or "") < months[0]]
 
     def one(code):
         a = kcache["apt"].get(code) or {}
@@ -568,7 +575,7 @@ def step_kapt():
             if v:
                 e.update(ym=ym, v=v)
                 break
-        e["tried"] = months[0]
+        e["tried"] = today
         return code, e
 
     n = 0

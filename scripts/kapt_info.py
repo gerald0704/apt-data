@@ -155,8 +155,10 @@ def parking(key, kapt_code):
 def fee_month(key, kapt_code, ym):
     """한 달 공용관리비 합계(원, 단지 전체). 자료가 없는 달은 None"""
     total, found = 0, False
-    for op in FEE_OPS:
+    for i, op in enumerate(FEE_OPS):
         rows = items_of(call(f"{FEE_SVC}/getHsmp{op}InfoV3", key, {"kaptCode": kapt_code, "searchDate": ym}))
+        if i == 0 and not rows:
+            return None  # 첫 항목(인건비)부터 없으면 그 달 자료가 아직 안 올라온 것 → 나머지는 안 물어봄 (1번만 호출)
         for r in rows:
             for k, v in r.items():
                 if k in ("kaptCode", "kaptName") or v is None:
