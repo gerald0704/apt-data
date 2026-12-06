@@ -677,6 +677,22 @@ def step_kapt():
     # 3) 공용관리비: 짝지은 단지 모두, 가장 최근 달 하나만 (단지 전체 합계 + 단지 전체 전용면적 합)
     #    매일 새 달이 올라왔는지 확인해 나오면 바로 바꿈 (매달 갱신, 기준 달도 같이), 여러 단지를 동시에 조회
     months = fee_months()
+    # PC에서 함께 조회한 관리비 (state/kapt_fee_pc.json: {"fee": {코드: 기록}, "apt": {코드: 기본 정보}}) → 합치고 파일 지움
+    pc_file = STATE / "kapt_fee_pc.json"
+    if pc_file.exists():
+        pc = load(pc_file, {})
+        n_pc = 0
+        for code, e in (pc.get("fee") or {}).items():
+            mine = kcache["fee"].get(code) or {}
+            if isinstance(e, dict) and (e.get("ym") or "") >= (mine.get("ym") or "") and not mine.get("tried", "") > e.get("tried", ""):
+                kcache["fee"][code] = e
+                n_pc += 1
+        for code, a in (pc.get("apt") or {}).items():
+            if a and "area" not in (kcache["apt"].get(code) or {}):
+                kcache["apt"][code] = a
+        pc_file.unlink()
+        save(KAPT_CACHE, kcache)
+        log(f"[K-apt] PC에서 조회한 관리비 {n_pc}개 합침")
     codes_fee = list(dict.fromkeys(m["kaptCode"] for c in cs_all
                                    if (m := kcache["match"].get(ck(c))) and m.get("kaptCode")))
     for code in codes_fee:
