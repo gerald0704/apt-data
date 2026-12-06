@@ -751,6 +751,51 @@ EXTRA_KEYS = ("useAprDay", "floors", "ugFloors", "platArea", "archArea", "totAre
 INFO_KEYS = ("addr", "road", "fullName", "hhld", "useApr", "bcRat", "vlRat", "parking", "dongCnt", "kind")
 
 
+# 실거래 기준연도 카테고리용: 평형마다 연도별·가격대별 가장 최근 거래 가격
+# 앱의 가격 구간(filters.js PRICE_BANDS)과 같은 경계 (만원): 1억 / 3억 / 5억 / 7억 / 10억 / 15억
+PRICE_EDGES = (10000, 30000, 50000, 70000, 100000, 150000)
+
+
+def year_prices(rows):
+    """거래 목록(최신순 [날짜, 층, 가격, 월세]) → [[연도, 가격대, 가격(, 월세)], ...]
+    연도: 2020년 이전은 20, 그 뒤는 21~26 (2000을 뺀 값). 가격대: 0(1억 미만) ~ 6(15억 초과)"""
+    seen, out = set(), []
+    for r in rows:
+        y = int(str(r[0])[:4])
+        yy = 20 if y <= 2020 else y - 2000
+        band = sum(r[2] >= e for e in PRICE_EDGES)
+        if (yy, band) in seen:
+            continue  # 최신순이라 처음 나온 것이 그 연도·가격대의 가장 최근 거래
+        seen.add((yy, band))
+        out.append([yy, band, r[2]] + ([r[3]] if r[3] else []))
+    return sorted(out)
+
+
+def add_year_prices(items, details):
+    """지도용 요약(regions)의 평형마다 7번째 값으로 연도별 가격을 붙임. 바뀌었으면 True"""
+    groups = (details or {}).get("groups") or []
+    changed = False
+    for s in items:
+        i = s.get("id")
+        if not isinstance(i, int) or i >= len(groups):
+            continue
+        dg = [g for g in groups[i] if g.get("r")]
+        if len(dg) != len(s.get("g") or []):
+            continue  # 순서가 맞지 않으면 건드리지 않음
+        for e, g in zip(s["g"], dg):
+            if e[0] != g["t"] or e[1] != g["a"]:
+                continue
+            yp = year_prices(g["r"])
+            base = e[:5]
+            while len(base) < 5:
+                base.append(0)
+            new = base + [yp]
+            if e != new:
+                e[:] = new
+                changed = True
+    return changed
+
+
 def step_enrich_and_index():
     bcache = load(bi.CACHE_FILE, {})
     ocache = load(op.CACHE, {})
@@ -765,7 +810,7 @@ def step_enrich_and_index():
         if code in bs.EXCLUDE_SGG:
             continue
         items = json.loads(f.read_text(encoding="utf-8"))
-        changed = False
+        changed = add_year_prices(items, load(ROOT / "details" / f"{code}.json", {}))
         extra = {}  # buildings/{코드}.json: 단지 상세를 열 때만 받는 건축물대장 추가 정보
         for s in items:
             info = bcache.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}")
