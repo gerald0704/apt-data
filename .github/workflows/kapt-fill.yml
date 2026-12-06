@@ -45,7 +45,7 @@ jobs:
       - name: 결과 올리기
         if: always()
         run: |
-          git add state/kapt_cache.json
+          git add -A -- state/kapt_cache.json ':(glob)state/kapt_fee_pc*.json'   # PC 관리비 파일은 합친 뒤 지운 것까지
           if git diff --cached --quiet; then
             echo "바뀐 내용 없음"
             exit 0
