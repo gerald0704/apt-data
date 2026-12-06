@@ -38,7 +38,8 @@ jobs:
           APT_SITE: ${{ github.workspace }}
           KAPT_KEY: ${{ secrets.KAPT_KEY }}
           KAPT_MINUTES: "50"
-          KAPT_WORKERS: "3"
+          KAPT_WORKERS: "8"
+          KAPT_RPS: "4"            # 1초 8개면 몇 분간 막힘 → 4개까지만
         run: python -u scripts/cloud_pipeline.py kapt
 
       - name: 결과 올리기
