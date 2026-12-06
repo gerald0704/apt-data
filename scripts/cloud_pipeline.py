@@ -42,6 +42,7 @@ sys.path.insert(0, str(SCRIPTS))
 import collect_trades as ct  # noqa: E402
 import build_site as bs  # noqa: E402
 import building_info as bi  # noqa: E402
+import name_resolve as nr  # noqa: E402
 import official_price as op  # noqa: E402
 import kapt_info as ki  # noqa: E402
 
@@ -355,6 +356,22 @@ def step_building():
         pos = c.get("pos")
         if info is not None or not kakao or not pos:
             return info
+        info = by_coord(c, pos)
+        if nr.plausible(info, c, c.get("mapName") or ""):  # 그 자리의 다른 건물이 아닌지 이름 확인
+            return info
+        # 단지 이름으로 카카오 지도에서 실제 지번 찾기 (재개발로 지번이 바뀐 새 단지 등, 예: 경희궁자이 2단지 → 홍파동 199)
+        # 분류가 '아파트'이고 이름이 맞는 곳만, 찾은 대장의 건물 이름도 맞아야 씀
+        try:
+            cands = nr.candidates(kakao, c)
+        except Exception:
+            cands = []
+        for dong, jibun, place in cands[:3]:
+            info = bi.lookup({**c, "dong": dong, "jibun": jibun}, key, codes)
+            if nr.plausible(info, c, place):
+                return info
+        return None
+
+    def by_coord(c, pos):
         try:
             url = "https://dapi.kakao.com/v2/local/geo/coord2address.json?" + urllib.parse.urlencode({"x": pos[1], "y": pos[0]})
             req = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {kakao}"})
