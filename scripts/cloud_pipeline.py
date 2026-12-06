@@ -871,12 +871,17 @@ def step_enrich_and_index():
     sgg_map = {s["code"]: s for s in ct.load_sigungu()}
     years = (date.today().year, date.today().year - 1)
     index = []
+    hidden = load(STATE / "hidden_complexes.json", {})
     for f in sorted((ROOT / "regions").glob("*.json")):
         code = f.stem
         if code in bs.EXCLUDE_SGG:
             continue
         items = json.loads(f.read_text(encoding="utf-8"))
-        changed = add_year_prices(items, load(ROOT / "details" / f"{code}.json", {}))
+        # 철거된 단지(재건축·재개발)는 지도에서 뺌: state/hidden_complexes.json (지운 이유 함께 기록)
+        n0 = len(items)
+        items = [s for s in items if f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}" not in hidden]
+        changed = len(items) != n0
+        changed = add_year_prices(items, load(ROOT / "details" / f"{code}.json", {})) or changed
         extra = {}  # buildings/{코드}.json: 단지 상세를 열 때만 받는 건축물대장 추가 정보
         for s in items:
             info = bcache.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}")
