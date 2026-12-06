@@ -823,7 +823,7 @@ PRICE_EDGES = (10000, 30000, 50000, 70000, 100000, 150000)
 
 
 def year_prices(rows):
-    """거래 목록(최신순 [날짜, 층, 가격, 월세]) → [[연도, 가격대, 가격(, 월세)], ...]
+    """거래 목록(최신순 [날짜, 층, 가격, 월세]) → "연도:가격[:월세],..." (연도·가격대마다 가장 최근 거래)
     연도: 2020년 이전은 20, 그 뒤는 21~26 (2000을 뺀 값). 가격대: 0(1억 미만) ~ 6(15억 초과)"""
     seen, out = set(), []
     for r in rows:
@@ -833,8 +833,9 @@ def year_prices(rows):
         if (yy, band) in seen:
             continue  # 최신순이라 처음 나온 것이 그 연도·가격대의 가장 최근 거래
         seen.add((yy, band))
-        out.append([yy, band, r[2]] + ([r[3]] if r[3] else []))
-    return sorted(out)
+        out.append((yy, band, r[2], r[3]))
+    # 앱이 켤 때 가볍도록 글자 한 줄로: "연도:가격[:월세],..." (가격대는 앱이 가격으로 계산)
+    return ",".join(f"{yy}:{p}" + (f":{rt}" if rt else "") for yy, band, p, rt in sorted(out))
 
 
 def add_year_prices(items, details):
@@ -932,7 +933,10 @@ def step_enrich_and_index():
                 if pos else None)
         s0 = sgg_map.get(code, {"sido": "", "name": code})
         p = progress.get(code, {})
-        index.append({"code": code, "sido": s0["sido"], "name": s0["name"], "count": len(items),
+        import hashlib
+        # v: 지역 파일 지문 → 앱은 지문이 바뀐 지역만 새로 받음 (매시간 전체를 다시 받지 않게)
+        index.append({"code": code, "v": hashlib.md5(f.read_bytes()).hexdigest()[:10],
+                      "sido": s0["sido"], "name": s0["name"], "count": len(items),
                       "bbox": bbox, "rent": bool(p.get("rent")), "years": max(p.get("months", 36), 36) // 12})
     # 갱신 표시는 '날짜 시각'(한국시간): 앱은 이 값이 바뀌면 지역 파일을 새로 받음 (같은 날 여러 번 갱신돼도 반영)
     from datetime import datetime, timezone
