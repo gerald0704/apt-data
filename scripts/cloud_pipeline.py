@@ -21,6 +21,7 @@ import sys
 import time
 import urllib.error
 import urllib.parse
+import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -56,6 +57,7 @@ bi.CONFIG_FILE = KEYS / "config.txt"
 bi.CACHE_FILE = STATE / "building_cache.json"
 bi.REGIONS = SCRIPTS / "regions.json"
 bi.DONG_EXTRA = STATE / "dong_codes.json"
+bi.RI_CODES = STATE / "ri_codes.json"
 op.KEY_FILE = KEYS / "vworld_key.txt"
 op.CACHE = STATE / "official_cache.json"
 
@@ -309,6 +311,17 @@ def step_building():
         for k in ("elevators", "structure", "quake", "purpose", "hoCnt", "pmsDay", "stcnsDay", "height"):
             if v:
                 v.pop(k, None)
+    # 다시 조회할 단지 (state/building_retry.json): 읍·면의 '리' 단지를 읍·면 코드로 잘못 찾아 '못 찾음'이 된 것 등
+    retry_file = STATE / "building_retry.json"
+    if retry_file.exists():
+        n = 0
+        for k in load(retry_file, []):
+            if k in cache and not cache[k]:
+                del cache[k]
+                n += 1
+        save(bi.CACHE_FILE, cache)
+        retry_file.unlink()
+        log(f"[건축물대장] 다시 조회하려고 '못 찾음' 기록 {n}개 지움")
     # 광주·전남(12xxx)은 법정동 코드 연결 전에 '못 찾음'으로 저장된 것이 있어 다시 조회
     for k in [k for k, v in cache.items() if v is None and k.startswith("12")]:
         del cache[k]
@@ -324,6 +337,29 @@ def step_building():
     log(f"[건축물대장] 조회할 단지 {len(todo)}개")
     # 국토부 서버가 잠깐씩 끊김(503 SERVICETIMEOUT) → 쉬었다가 다시 시도, 그래도 안 되면 이 단지는 건너뜀
     # 하루 한도 초과(429, LIMITED)만 그날 중단
+    kakao = ct.read_first_line(ct.KAKAO_FILE)
+
+    def lookup_with_map(c):
+        """건축물대장 조회. 못 찾으면 지도 위치의 실제 지번으로 한 번 더
+        (실거래 신고의 동 이름이 실제와 다른 경우, 예: 경희궁자이 3단지 신고 '교남동 233' → 실제 '평동 233')"""
+        info = bi.lookup(c, key, codes)
+        pos = c.get("pos")
+        if info is not None or not kakao or not pos:
+            return info
+        try:
+            url = "https://dapi.kakao.com/v2/local/geo/coord2address.json?" + urllib.parse.urlencode({"x": pos[1], "y": pos[0]})
+            req = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {kakao}"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                a = (json.loads(r.read().decode("utf-8")).get("documents") or [{}])[0].get("address") or {}
+        except Exception:
+            return None
+        dong = " ".join(x for x in (a.get("region_3depth_name"), a.get("region_4depth_name")) if x)
+        jibun = (("산 " if a.get("mountain_yn") == "Y" else "") + (a.get("main_address_no") or "")
+                 + (f"-{a['sub_address_no']}" if a.get("sub_address_no") else ""))
+        if not dong or not a.get("main_address_no") or (dong, jibun) == (c["dong"], c.get("jibun", "")):
+            return None
+        return bi.lookup({**c, "dong": dong, "jibun": jibun}, key, codes)
+
     def one(c):
         waits = [0, 15, 45, 90]
         busy = 0  # 너무 빨리 불러서 생긴 429 (하루 한도와 다름) → 잠깐 쉬고 다시
@@ -332,7 +368,7 @@ def step_building():
             if wait:
                 time.sleep(wait)
             try:
-                return "ok", bi.lookup(c, key, codes)
+                return "ok", lookup_with_map(c)
             except urllib.error.HTTPError as e:
                 body = e.read().decode("utf-8", errors="replace")
                 if "LIMITED_NUMBER" in body and "PER_SECOND" not in body:

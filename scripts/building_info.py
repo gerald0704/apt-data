@@ -44,6 +44,10 @@ def dong_codes():
         for s in json.loads(sg_file.read_text(encoding="utf-8")):
             if s.get("oldCode") in out and s["code"] not in out:
                 out[s["code"]] = out[s["oldCode"]]
+    # 읍·면 아래 '리' 코드 (예: '청량읍 삼정리' → 25321). 지역 목록엔 읍·면까지만 있어서, 없으면 읍·면 코드로 잘못 찾음
+    if RI_CODES and RI_CODES.exists():
+        for sgg, m in json.loads(RI_CODES.read_text(encoding="utf-8")).items():
+            out.setdefault(sgg, {}).update(m)
     # 실거래 자료에서 모은 동 코드 (시군구가 나뉘어 동 코드가 바뀐 곳, 예: 화성시 → 4개 구)
     if DONG_EXTRA and DONG_EXTRA.exists():
         for sgg, m in json.loads(DONG_EXTRA.read_text(encoding="utf-8")).items():
@@ -52,6 +56,7 @@ def dong_codes():
 
 
 DONG_EXTRA = None  # cloud_pipeline 이 state/dong_codes.json 으로 지정
+RI_CODES = None  # cloud_pipeline 이 state/ri_codes.json 으로 지정 (행정표준 법정동 코드의 리 단위)
 
 
 def parse_jibun(jibun: str):
