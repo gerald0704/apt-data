@@ -878,6 +878,17 @@ def app_hides(s):
     return (s.get("info") or {}).get("kind") in ("다세대주택", "연립주택")
 
 
+def too_minor(s):
+    """앱을 가볍게 하려고 지도에서 빼는 단지 (사용자 결정 2026-12-06)
+    - 매매 기록이 없는 곳 (전월세만)
+    - 30세대 미만 작은 건물이면서 최근 매매가격이 모두 4억원 이하"""
+    sales = [g for g in s.get("g") or [] if g[0] == "매매"]
+    if not sales:
+        return True
+    hh = (s.get("info") or {}).get("hhld") or 0
+    return 0 < hh < 30 and max(g[3] for g in sales) <= 40000
+
+
 def step_enrich_and_index():
     bcache = load(bi.CACHE_FILE, {})
     ocache = load(op.CACHE, {})
@@ -897,7 +908,7 @@ def step_enrich_and_index():
         n0 = len(items)
         items = [s for s in items if f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}" not in hidden]
         # 앱이 어차피 숨기는 곳은 아예 빼서 앱이 받는 양을 줄임 (앱 dataLoader.js 의 EXCLUDE_NAME·rentalOnly·NOT_APT 와 같은 기준)
-        items = [s for s in items if not app_hides(s)]
+        items = [s for s in items if not app_hides(s) and not too_minor(s)]
         changed = len(items) != n0
         changed = add_year_prices(items, load(ROOT / "details" / f"{code}.json", {})) or changed
         extra = {}  # buildings/{코드}.json: 단지 상세를 열 때만 받는 건축물대장 추가 정보
