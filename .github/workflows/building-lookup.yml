@@ -39,13 +39,14 @@ jobs:
         env:
           APT_SITE: ${{ github.workspace }}
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+          KAKAO_KEY: ${{ secrets.KAKAO_KEY }}   # 못 찾은 단지를 지도 위치의 실제 지번으로 다시 찾을 때
           KAPT_KEY: ${{ secrets.KAPT_KEY }}
           BUILDING_MINUTES: "285"
           BUILDING_WORKERS: "4"
           BUILDING_RPS: "6"
           KAPT_MINUTES: "20"
-        # 건축물대장 조회 뒤, 주차대수가 빈 단지는 K-apt 에서 채움
-        run: python -u scripts/cloud_pipeline.py building kapt index
+        # 건축물대장 조회 뒤 앱 자료에 반영 (K-apt 는 kapt-fill.yml 이 따로 채움 → 같은 파일을 동시에 고치지 않게 여기선 안 함)
+        run: python -u scripts/cloud_pipeline.py building index
 
       - name: 결과 올리기
         if: always()
