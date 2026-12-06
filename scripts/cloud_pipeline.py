@@ -322,6 +322,15 @@ def step_building():
         save(bi.CACHE_FILE, cache)
         retry_file.unlink()
         log(f"[건축물대장] 다시 조회하려고 '못 찾음' 기록 {n}개 지움")
+    # '못 찾음'은 일주일마다 다시 조회 (갓 준공한 단지는 건축물대장이 나중에 올라옴)
+    nf_file = STATE / "building_nf_retry.txt"
+    last = nf_file.read_text().strip() if nf_file.exists() else ""
+    if last <= (date.today() - timedelta(days=7)).isoformat():
+        drop = [k for k, v in cache.items() if v is None]
+        for k in drop:
+            del cache[k]
+        nf_file.write_text(date.today().isoformat())
+        log(f"[건축물대장] 일주일마다 다시 찾기: '못 찾음' {len(drop)}개")
     # 광주·전남(12xxx)은 법정동 코드 연결 전에 '못 찾음'으로 저장된 것이 있어 다시 조회
     for k in [k for k, v in cache.items() if v is None and k.startswith("12")]:
         del cache[k]
@@ -627,7 +636,10 @@ def step_kapt():
 
     # 2) 주차대수: 건축물대장에 비어 있는 단지만 (기본 정보 서비스의 상세)
     need = [c for c in cs_all if (kcache["match"].get(ck(c)) or {}).get("kaptCode")
-            and "parking" not in kcache["match"][ck(c)]
+            and ("parking" not in kcache["match"][ck(c)]
+                 # 못 받은 단지(갓 준공해 K-apt에 아직 없는 곳 등)는 일주일마다 다시
+                 or (kcache["match"][ck(c)]["parking"] is None
+                     and kcache["match"][ck(c)].get("pt", "") <= (date.today() - timedelta(days=7)).isoformat()))
             and not (bcache.get(ck(c)) or {}).get("parking")]  # 건축물대장 기록이 없는 단지도 포함
     n = 0
     try:
@@ -638,6 +650,7 @@ def step_kapt():
                 batch = need[i:i + W * 10]
                 for c, p in zip(batch, ex.map(lambda c: ki.parking(key, kcache["match"][ck(c)]["kaptCode"]), batch)):
                     kcache["match"][ck(c)]["parking"] = p
+                    kcache["match"][ck(c)]["pt"] = date.today().isoformat()  # 조회한 날
                     n += 1
     except ki.KaptError as e:
         stopped("주차대수", e)
