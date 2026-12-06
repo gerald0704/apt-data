@@ -813,8 +813,9 @@ def step_names():
 
 # ---------------------------------------------------------------- 4) 반영·목록
 
-EXTRA_KEYS = ("useAprDay", "floors", "ugFloors", "platArea", "archArea", "totArea", "dongs")
-INFO_KEYS = ("addr", "road", "fullName", "hhld", "useApr", "bcRat", "vlRat", "parking", "dongCnt", "kind")
+EXTRA_KEYS = ("addr", "road", "useAprDay", "floors", "ugFloors", "platArea", "archArea", "totArea", "dongs")
+# 주소(addr, road)는 상세를 열 때 받는 buildings/ 로 옮김 (첫 로딩을 가볍게)
+INFO_KEYS = ("fullName", "hhld", "useApr", "bcRat", "vlRat", "parking", "dongCnt", "kind")
 
 
 # 실거래 기준연도 카테고리용: 평형마다 연도별·가격대별 가장 최근 거래 가격
@@ -863,6 +864,20 @@ def add_year_prices(items, details):
     return changed
 
 
+_EXCLUDE_NAME = re.compile(r"실버|시니어|고령자|노인|요양|senior|빌라|\(임대|임대아파트|공공임대|국민임대|영구임대", re.I)
+_RENTAL_NAME = re.compile(r"임대(?!부)|행복주택")
+
+
+def app_hides(s):
+    """앱이 보여주지 않는 단지: 실버·노인주택, 빌라, 임대 전용(매매 기록 없음), 다세대·연립주택"""
+    name = s.get("name") or ""
+    if _EXCLUDE_NAME.search(name):
+        return True
+    if _RENTAL_NAME.search(name) and not any(g[0] == "매매" for g in s.get("g") or []):
+        return True
+    return (s.get("info") or {}).get("kind") in ("다세대주택", "연립주택")
+
+
 def step_enrich_and_index():
     bcache = load(bi.CACHE_FILE, {})
     ocache = load(op.CACHE, {})
@@ -881,6 +896,8 @@ def step_enrich_and_index():
         # 철거된 단지(재건축·재개발)는 지도에서 뺌: state/hidden_complexes.json (지운 이유 함께 기록)
         n0 = len(items)
         items = [s for s in items if f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}" not in hidden]
+        # 앱이 어차피 숨기는 곳은 아예 빼서 앱이 받는 양을 줄임 (앱 dataLoader.js 의 EXCLUDE_NAME·rentalOnly·NOT_APT 와 같은 기준)
+        items = [s for s in items if not app_hides(s)]
         changed = len(items) != n0
         changed = add_year_prices(items, load(ROOT / "details" / f"{code}.json", {})) or changed
         extra = {}  # buildings/{코드}.json: 단지 상세를 열 때만 받는 건축물대장 추가 정보
@@ -890,7 +907,7 @@ def step_enrich_and_index():
             if ex:
                 extra[f"{s['dong']}|{s.get('jibun', '')}"] = ex
             # 앱이 처음에 받는 요약 파일에는 화면에 쓰는 항목만 (나머지는 state/building_cache.json 에 기록으로 보관)
-            info = {k: v for k, v in info.items() if k in INFO_KEYS} if info else info
+            info = {k: v for k, v in info.items() if k in INFO_KEYS and v is not None} if info else info
             # K-apt: 건축물대장에 주차대수가 없으면 채움 + 복도 유형, 난방 방식
             # 공용관리비: ㎡당 금액(가장 최근 달 단지 전체 합계 ÷ 단지 전체 전용면적 합)과 기준 달 → 앱이 평형 면적을 곱해 표시
             ke = kextra.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}") or {}
@@ -905,6 +922,11 @@ def step_enrich_and_index():
                         info[fld] = ke[fld]
             if info and s.get("info") != info:
                 s["info"] = info
+                changed = True
+            # 시도·시군구 이름은 앱이 지역 목록(index.json)에서 채움 → 단지마다 넣지 않음
+            if "sido" in s or "sgg" in s:
+                s.pop("sido", None)
+                s.pop("sgg", None)
                 changed = True
             mname = ncache.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}|{s['name']}")
             if mname and not name_matches(s["name"], mname):
