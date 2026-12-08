@@ -37,15 +37,17 @@ jobs:
         env:
           APT_SITE: ${{ github.workspace }}
           KAPT_KEY: ${{ secrets.KAPT_KEY }}
-          KAPT_MINUTES: "54"
+          KAPT_MINUTES: "50"
           KAPT_WORKERS: "8"
-          KAPT_RPS: "6"            # 1초 8개면 몇 분간 막힘 → 6개까지 (PC 조회를 끈 동안. PC도 돌리면 4로)
+          KAPT_RPS: "4"            # 1초 8개면 몇 분간 막힘. PC 조회(kapt_fee_on_pc.py)와 합쳐 6 이하로
         run: python -u scripts/cloud_pipeline.py kapt
 
       - name: 결과 올리기
         if: always()
         run: |
-          git add -A -- state/kapt_cache.json ':(glob)state/kapt_fee_pc*.json'   # PC 관리비 파일은 합친 뒤 지운 것까지
+          git add state/kapt_cache.json
+          # PC 관리비 파일은 합친 뒤 지운 것까지 (파일이 하나도 없으면 건너뜀 — 예전엔 여기서 멈춰 실패로 표시됐음)
+          git ls-files -z --deleted --others --modified -- 'state/kapt_fee_pc*.json' | xargs -0 -r git add -A --
           if git diff --cached --quiet; then
             echo "바뀐 내용 없음"
             exit 0
