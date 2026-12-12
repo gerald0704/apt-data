@@ -833,25 +833,21 @@ EXTRA_KEYS = ("addr", "road", "useAprDay", "floors", "ugFloors", "platArea", "ar
 INFO_KEYS = ("fullName", "hhld", "useApr", "bcRat", "vlRat", "parking", "dongCnt", "kind")
 
 
-# 실거래 기준연도 카테고리용: 평형마다 연도별·가격대별 가장 최근 거래 가격
-# 앱의 가격 구간(filters.js PRICE_BANDS)과 같은 경계 (만원): 1억 / 3억 / 5억 / 7억 / 10억 / 15억
-PRICE_EDGES = (10000, 30000, 50000, 70000, 100000, 150000)
-
-
+# 실거래 기준연도 카테고리용: 평형마다 연도별 가장 최근 거래 가격
+# (앱은 고른 연도 중 가장 최근 해의 이 가격 하나로만 가격대를 판단 → 옛날 싼 거래가 걸리지 않음)
 def year_prices(rows):
-    """거래 목록(최신순 [날짜, 층, 가격, 월세]) → "연도:가격[:월세],..." (연도·가격대마다 가장 최근 거래)
-    연도: 2020년 이전은 20, 그 뒤는 21~26 (2000을 뺀 값). 가격대: 0(1억 미만) ~ 6(15억 초과)"""
+    """거래 목록(최신순 [날짜, 층, 가격, 월세]) → "연도:가격[:월세],..." (연도마다 가장 최근 거래 하나)
+    연도: 2020년 이전은 20, 그 뒤는 21~26 (2000을 뺀 값)"""
     seen, out = set(), []
     for r in rows:
         y = int(str(r[0])[:4])
         yy = 20 if y <= 2020 else y - 2000
-        band = sum(r[2] >= e for e in PRICE_EDGES)
-        if (yy, band) in seen:
-            continue  # 최신순이라 처음 나온 것이 그 연도·가격대의 가장 최근 거래
-        seen.add((yy, band))
-        out.append((yy, band, r[2], r[3]))
-    # 앱이 켤 때 가볍도록 글자 한 줄로: "연도:가격[:월세],..." (가격대는 앱이 가격으로 계산)
-    return ",".join(f"{yy}:{p}" + (f":{rt}" if rt else "") for yy, band, p, rt in sorted(out))
+        if yy in seen:
+            continue  # 최신순이라 처음 나온 것이 그 해의 가장 최근 거래
+        seen.add(yy)
+        out.append((yy, r[2], r[3]))
+    # 앱이 켤 때 가볍도록 글자 한 줄로: "연도:가격[:월세],..."
+    return ",".join(f"{yy}:{p}" + (f":{rt}" if rt else "") for yy, p, rt in sorted(out))
 
 
 def add_year_prices(items, details):
