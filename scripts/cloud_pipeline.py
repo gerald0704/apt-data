@@ -833,25 +833,64 @@ EXTRA_KEYS = ("addr", "road", "useAprDay", "floors", "ugFloors", "platArea", "ar
 INFO_KEYS = ("fullName", "hhld", "useApr", "bcRat", "vlRat", "parking", "dongCnt", "kind")
 
 
-# 실거래 기준연도 카테고리용: 평형마다 연도별 가장 최근 거래 가격
-# (앱은 고른 연도 중 가장 최근 해의 이 가격 하나로만 가격대를 판단 → 옛날 싼 거래가 걸리지 않음)
-def year_prices(rows):
-    """거래 목록(최신순 [날짜, 층, 가격, 월세]) → "연도:가격[:월세],..." (연도마다 가장 최근 거래 하나)
-    연도: 2020년 이전은 20, 그 뒤는 21~26 (2000을 뺀 값)"""
-    seen, out = set(), []
-    for r in rows:
-        y = int(str(r[0])[:4])
-        yy = 20 if y <= 2020 else y - 2000
-        if yy in seen:
-            continue  # 최신순이라 처음 나온 것이 그 해의 가장 최근 거래
-        seen.add(yy)
-        out.append((yy, r[2], r[3]))
-    # 앱이 켤 때 가볍도록 글자 한 줄로: "연도:가격[:월세],..."
-    return ",".join(f"{yy}:{p}" + (f":{rt}" if rt else "") for yy, p, rt in sorted(out))
+# 카테고리(가격대·실거래 기준연도)용: 평형마다 연도별 "평균 거래가격" (이상거래 뺌) — 사용자 결정 2026-12-14
+# - 앱 상세 화면과 같이 전용면적 차이 1㎡ 이하는 한 평형으로 보고(AREA_GAP), 그 평형의 그 해 거래로 판단
+# - 이상거래: 그 평형·그 해 거래가격의 중간값보다 25% 넘게 싸거나 33% 넘게 비싼 거래는 평균에서 뺌
+#   (예: 천호동 삼익 24평 2026년 8~9억대 거래 속 5.4억 한 건). 월세는 보증금이 제각각이라 빼지 않음
+# - 2020년 이전(20)은 그 안에서 가장 최근 해(예: 2019년) 거래만
+# 형식: "연도:평균가격:평균월세:거래수,..." (예전 앱은 앞의 두세 값만 읽음)
+AREA_GAP = 1.0
+OUTLIER_LO, OUTLIER_HI = 0.75, 1.33
+
+
+def _yy(date_s):
+    y = int(str(date_s)[:4])
+    return 20 if y <= 2020 else y - 2000
+
+
+def _cluster(dg):
+    """같은 거래 종류에서 전용면적 차이 1㎡ 이하 묶기 (앱 ComplexDetail.mergeAreas 와 같은 규칙)"""
+    out = []
+    for t in dict.fromkeys(g["t"] for g in dg):
+        cl = []
+        for g in sorted((g for g in dg if g["t"] == t), key=lambda g: g["a"]):
+            if cl and g["a"] - cl[-1][0]["a"] <= AREA_GAP:
+                cl[-1].append(g)
+            else:
+                cl.append([g])
+        out.extend(cl)
+    return out
+
+
+def year_prices_cluster(gs):
+    """한 평형(면적 묶음) → {id(g): "연도:평균:평균월세:거래수,..."}"""
+    rows_by_yy = {}
+    for g in gs:
+        for r in g["r"]:
+            rows_by_yy.setdefault(_yy(r[0]), []).append((g, r))
+    # 2020년 이전은 그 안에서 가장 최근 해만
+    if 20 in rows_by_yy:
+        last = max(int(str(r[0])[:4]) for _, r in rows_by_yy[20])
+        rows_by_yy[20] = [(g, r) for g, r in rows_by_yy[20] if int(str(r[0])[:4]) == last]
+    per = {id(g): [] for g in gs}
+    for yy, lst in rows_by_yy.items():
+        prices = sorted(r[2] for _, r in lst)
+        med = prices[len(prices) // 2] if len(prices) % 2 else (prices[len(prices) // 2 - 1] + prices[len(prices) // 2]) / 2
+        acc = {}
+        for g, r in lst:
+            if gs[0]["t"] != "월세" and not (med * OUTLIER_LO <= r[2] <= med * OUTLIER_HI):
+                continue  # 이상거래
+            a = acc.setdefault(id(g), [0, 0, 0])
+            a[0] += r[2]
+            a[1] += r[3] or 0
+            a[2] += 1
+        for k, (ps, rs, n) in acc.items():
+            per[k].append((yy, round(ps / n), round(rs / n), n))
+    return {k: ",".join(f"{yy}:{p}:{rt}:{n}" for yy, p, rt, n in sorted(v)) for k, v in per.items()}
 
 
 def add_year_prices(items, details):
-    """지도용 요약(regions)의 평형마다 7번째 값으로 연도별 가격을 붙임. 바뀌었으면 True"""
+    """지도용 요약(regions)의 평형마다 6번째 값으로 연도별 평균 가격을 붙임. 바뀌었으면 True"""
     groups = (details or {}).get("groups") or []
     changed = False
     for s in items:
@@ -861,14 +900,16 @@ def add_year_prices(items, details):
         dg = [g for g in groups[i] if g.get("r")]
         if len(dg) != len(s.get("g") or []):
             continue  # 순서가 맞지 않으면 건드리지 않음
+        yps = {}
+        for cl in _cluster(dg):
+            yps.update(year_prices_cluster(cl))
         for e, g in zip(s["g"], dg):
             if e[0] != g["t"] or e[1] != g["a"]:
                 continue
-            yp = year_prices(g["r"])
             base = e[:5]
             while len(base) < 5:
                 base.append(0)
-            new = base + [yp]
+            new = base + [yps[id(g)]]
             if e != new:
                 e[:] = new
                 changed = True
