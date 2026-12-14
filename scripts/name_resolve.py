@@ -86,6 +86,11 @@ def plausible(info, c, place_name):
     """찾은 건축물대장이 이 단지가 맞는지: 대장 건물 이름이 있으면 이름이 맞아야 함"""
     if not info:
         return False
+    # 준공년도가 실거래 신고의 건축년도와 2년 넘게 다르면 다른 건물 (2026-12-14)
+    # (예: 천호동 다성이즈빌(437-22) 2004년 건물에 같은 이름 다른 건물인 121-32의 2017년 대장이 붙었음)
+    ua, by = (info.get("useApr") or "")[:4], c.get("buildYear")
+    if ua.isdigit() and by and abs(int(ua) - int(by)) > 2:
+        return False
     full = info.get("fullName")
     if full and not (same_name(full, c["name"]) or same_name(full, place_name) or same_name(full, c.get("mapName") or "")):
         return False
