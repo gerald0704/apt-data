@@ -793,6 +793,61 @@ def map_name(key, c):
     return name
 
 
+# ---------------------------------------------------------------- 이름 없는 단지 (실거래 신고에 단지 이름이 빈칸 → '(1-10)'처럼 지번만)
+# 사용자 결정 2026-12-14: 이름 없는 단지는 지도에 있으면 안 됨 → 카카오 지도·건축물대장에서 그 자리 이름을 찾아 쓰고, 못 찾으면 지도에서 뺌
+NONAME_FILE = STATE / "noname_names.json"  # "시군구|동|지번" → 찾은 이름 ("" = 못 찾음)
+_GENERIC = {"아파트", "공동주택", "다세대주택", "연립주택", "빌라", "주택", "다가구주택", "도시형생활주택"}
+
+
+def is_noname(name):
+    return bool(re.fullmatch(r"\(?\s*(산\s*)?[\d\- ]+\)?", (name or "").strip()))
+
+
+def _good_name(n, c):
+    n = (n or "").strip()
+    if len(n) < 2 or n in _GENERIC or re.fullmatch(r"[\d\-\s]+", n) or (c.get("jibun") and c["jibun"] in n):
+        return None
+    return n
+
+
+def resolve_noname(key, c, reg):
+    """그 지번에 있는 카카오 지도 아파트 이름 → 도로명 주소의 건물 이름 → 건축물대장 이름 순서로"""
+    lat, lng = c["pos"]
+    own = f"{c['dong'].split()[-1]} {c.get('jibun', '')}"
+    for d in nr.kakao_places(key, "아파트", lat, lng, 40):
+        if (d.get("address_name") or "").endswith(own) and any(w in d.get("category_name", "") for w in ("아파트", "주거시설")):
+            n = _good_name(d.get("place_name"), c)
+            if n:
+                return n
+    url = "https://dapi.kakao.com/v2/local/geo/coord2address.json?" + urllib.parse.urlencode({"x": lng, "y": lat})
+    req = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {key}"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        for d in json.load(r).get("documents", []):
+            ad = (d.get("address") or {}).get("address_name", "")
+            if ad.endswith(own):
+                n = _good_name((d.get("road_address") or {}).get("building_name"), c)
+                if n:
+                    return n
+    return _good_name((reg or {}).get("fullName"), c) or ""
+
+
+def step_noname(key):
+    names = load(NONAME_FILE, {})
+    bcache = load(bi.CACHE_FILE, {})
+    ck = lambda c: f"{c['sggCode']}|{c['dong']}|{c.get('jibun', '')}"
+    todo = [c for c in all_complexes() if c.get("pos") and is_noname(c["name"]) and ck(c) not in names]
+    if not todo:
+        return
+    for c in todo:
+        try:
+            names[ck(c)] = resolve_noname(key, c, bcache.get(ck(c)))
+        except Exception as e:
+            log(f"[이름 없는 단지] {ck(c)} 확인 못 함: {e}")
+            continue
+        log(f"[이름 없는 단지] {ck(c)} → {names[ck(c)] or '못 찾음 (지도에서 뺌)'}")
+    save(NONAME_FILE, names)
+
+
 def step_names():
     import urllib.parse  # noqa: F401  (map_name 에서 사용)
     deadline = time.time() + minutes("NAMES_MINUTES", 120)
@@ -800,6 +855,7 @@ def step_names():
     if not key:
         log("[지도 이름] 건너뜀 (KAKAO_KEY 없음)")
         return 0
+    step_noname(key)
     cache = load(NAME_CACHE, {})
     ck = lambda c: f"{c['sggCode']}|{c['dong']}|{c.get('jibun', '')}|{c['name']}"
     todo = [c for c in all_complexes() if c.get("pos") and ck(c) not in cache]
@@ -988,6 +1044,7 @@ def step_enrich_and_index():
     years = (date.today().year, date.today().year - 1)
     index = []
     hidden = load(STATE / "hidden_complexes.json", {})
+    noname = load(NONAME_FILE, {})
     for f in sorted((ROOT / "regions").glob("*.json")):
         code = f.stem
         if code in bs.EXCLUDE_SGG:
@@ -998,6 +1055,9 @@ def step_enrich_and_index():
         items = [s for s in items if f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}" not in hidden]
         # 앱이 어차피 숨기는 곳은 아예 빼서 앱이 받는 양을 줄임 (앱 dataLoader.js 의 EXCLUDE_NAME·rentalOnly·NOT_APT 와 같은 기준)
         items = [s for s in items if not app_hides(s) and not too_minor(s)]
+        # 이름 없는 단지('(1-10)')는 찾은 이름이 있을 때만 남김 (못 찾았거나 아직 확인 전이면 뺌)
+        items = [s for s in items if not is_noname(s["name"])
+                 or noname.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}")]
         changed = len(items) != n0
         changed = add_year_prices(items, load(ROOT / "details" / f"{code}.json", {})) or changed
         # 이름이 바뀐 옛 단지는 지금 이름 단지에 합치고, 같은 자리에 새로 지은 단지가 있으면 옛 단지는 뺌
@@ -1041,6 +1101,8 @@ def step_enrich_and_index():
             mname = ncache.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}|{s['name']}")
             if mname and not name_matches(s["name"], mname):
                 mname = None  # 옆 단지 이름이 잘못 잡힌 경우 → 원래 이름 사용
+            if is_noname(s["name"]):
+                mname = noname.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}") or None
             if s.get("mapName") != mname:
                 if mname:
                     s["mapName"] = mname  # 카카오맵에 보이는 이름 (앱은 이 이름을 우선 표시)
