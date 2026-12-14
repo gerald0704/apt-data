@@ -1036,6 +1036,95 @@ def step_enrich_and_index():
     log(f"[목록] 지역 {len(index)}곳, 단지 {sum(r['count'] for r in index):,}개, 매매+전월세 완료 {done}곳")
 
 
+# ---------------------------------------------------------------- 5) 철거 단지 확인 (매달 한 번)
+# 사용자 결정 2026-12-14: 지금 지도(카카오)에 없으면 지도에서 뺌 (지도가 가장 정확)
+# 대상: 최근 2년(올해·작년) 거래가 없는 단지
+# 뺌: 카카오 지도 300m 안에 그 이름(아파트·주거시설·도시형생활주택)이 없음 + 건축물대장이 없거나 다른 건물(지번·준공년도 다름)
+# 안전장치: 카카오 검색이 되는지 먼저 시험(래미안퍼스티지), 카카오 오류가 난 단지는 건너뜀, 한 번에 200곳 넘게 빠지면 반영 안 함
+EXIST_FILE = STATE / "exist_check.txt"
+EXIST_MAX = 200
+
+
+def _reg_ok(c, info):
+    if not info:
+        return False
+    m = re.search(r"(\S+)\s+(산\s*)?(\d+(?:-\d+)?)번지", info.get("addr") or "")
+    own = bool(m) and m.group(3) == c.get("jibun") and m.group(1) == c["dong"].split()[-1]
+    ua = (info.get("useApr") or "")[:4]
+    return own and bool(c.get("buildYear")) and ua.isdigit() and abs(int(ua) - int(c["buildYear"])) <= 2
+
+
+def _on_map(key, c):
+    """카카오 지도 300m 안에 이 단지 이름이 있으면 True, 없으면 False, 확인 못 하면 None"""
+    q = re.sub(r"\([^)]*\)", "", c["name"]).strip() or c["name"]
+    base = re.sub(r"\d+단지", "", nr.norm(c["name"]))
+    if len(base) < 2:
+        return None  # '(204-11)'처럼 이름이 없으면 이름으로 확인 못 함
+    names = [c["name"]] + ([c["mapName"]] if c.get("mapName") else [])  # 지도 이름(예: 비룡4차벨로스텔라아파트)으로도
+    queries = [f"{q} 아파트", q] + ([re.sub(r"\([^)]*\)", "", c["mapName"]).strip()] if c.get("mapName") else [])
+    for query in queries:
+        try:
+            docs = nr.kakao_places(key, query, c["pos"][0], c["pos"][1], 300)
+        except Exception:
+            return None
+        for d in docs:
+            pn = d.get("place_name", "")
+            if not any(w in d.get("category_name", "") for w in ("아파트", "주거시설", "도시형생활주택")):
+                continue
+            if any(w in pn for w in nr._SKIP):
+                continue
+            if any(nr.same_name(pn, n) for n in names) and int(d.get("distance") or 9999) <= 300:
+                return True
+        time.sleep(0.05)
+    return False
+
+
+def step_exist():
+    last = EXIST_FILE.read_text().strip() if EXIST_FILE.exists() else ""
+    if last > (date.today() - timedelta(days=28)).isoformat() and not os.environ.get("EXIST_FORCE"):
+        log(f"[철거 확인] 지난 확인 {last} - 매달 한 번만")
+        return
+    key = ct.read_first_line(ct.KAKAO_FILE)
+    if not key:
+        log("[철거 확인] 건너뜀 (KAKAO_KEY 없음)")
+        return
+    # 카카오 이름 검색이 되는지 먼저 시험 (안 되면 모두 '지도에 없음'이 되므로)
+    test = {"name": "래미안퍼스티지", "pos": [37.502602, 127.000668], "dong": "반포동"}
+    if _on_map(key, test) is not True:
+        log("[철거 확인] 카카오 이름 검색 시험 실패 - 이번엔 건너뜀")
+        return
+    hidden = load(STATE / "hidden_complexes.json", {})
+    bcache = load(bi.CACHE_FILE, {})
+    cutoff = str(date.today().year - 1)  # 작년 1월 이후 거래가 없으면 확인 대상
+    ck = lambda c: f"{c['sggCode']}|{c['dong']}|{c.get('jibun', '')}"
+    todo = [c for c in all_complexes() if c.get("pos") and ck(c) not in hidden
+            and max(e[2] for e in c["g"])[:4] < cutoff
+            and (c.get("buildYear") or 0) < date.today().year - 5]  # 새 건물은 지도에 늦게 올라올 수 있어 빼지 않음
+    log(f"[철거 확인] 최근 거래 없는 단지 {len(todo)}곳 확인")
+    gone, unknown = [], 0
+    for c in todo:
+        if _reg_ok(c, bcache.get(ck(c))):
+            continue  # 건축물대장이 그 자리 그 건물 그대로 → 남아 있음
+        r = _on_map(key, c)
+        if r is None:
+            unknown += 1
+        elif r is False:
+            gone.append(c)
+    log(f"[철거 확인] 지도에 없음 {len(gone)}곳, 확인 못 함 {unknown}곳")
+    if len(gone) > EXIST_MAX:
+        log(f"[철거 확인] {EXIST_MAX}곳 넘게 빠지게 돼서 반영 안 함 - 사람이 확인 필요 (오류!)")
+        return
+    today = date.today().isoformat()
+    for c in gone:
+        last_y = max(e[2] for e in c["g"])[:4]
+        hidden[ck(c)] = {"name": c["name"], "last": last_y,
+                         "why": f"철거({today} 매달 확인): {cutoff}년 이후 거래 없음, 카카오 지도 300m 안에 그 이름 없음, 건축물대장 없음/다른 건물"}
+        log(f"[철거 확인] 뺌: {c['name']} ({ck(c)}, 마지막 거래 {last_y})")
+    if gone:  # 사람이 읽기 쉽게 줄 나눠 저장 (예전 형식 그대로)
+        (STATE / "hidden_complexes.json").write_text(json.dumps(hidden, ensure_ascii=False, indent=1), encoding="utf-8")
+    EXIST_FILE.write_text(today)
+
+
 def step_diag():
     """GitHub 서버에서 각 API 에 접속되는지 한 번씩 시험 (키는 출력하지 않음)"""
     import urllib.request
@@ -1069,6 +1158,8 @@ if __name__ == "__main__":
         step_names()
     if "kapt" in only:
         step_kapt()
+    if "exist" in only:
+        step_exist()
     if "index" in only:
         step_enrich_and_index()
     checkpoint("작업 끝", force=True)

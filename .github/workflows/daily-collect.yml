@@ -13,7 +13,11 @@ on:
   workflow_dispatch:
     inputs:
       steps:
-        description: "실행할 단계 (collect building names kapt official index diag, 빈칸이면 기본)"
+        description: "실행할 단계 (collect building names exist kapt official index diag, 빈칸이면 기본)"
+        required: false
+        default: ""
+      exist_force:
+        description: "철거 확인을 날짜와 상관없이 지금 (1이면)"
         required: false
         default: ""
       only:
@@ -61,6 +65,7 @@ jobs:
           VWORLD_KEY: ${{ secrets.VWORLD_KEY }}
           KAPT_KEY: ${{ secrets.KAPT_KEY }}
           ONLY_PREFIXES: ${{ github.event.inputs.only }}
+          EXIST_FORCE: ${{ github.event.inputs.exist_force }}
           COLLECT_MINUTES: "35"
           BUILDING_MINUTES: "10"
           BUILDING_WORKERS: "4"
@@ -69,9 +74,9 @@ jobs:
           NAMES_MINUTES: "5"
           KAPT_MINUTES: "15"
           KAPT_WORKERS: "3"
-        # 기본 단계: 실거래 → 건축물대장 → 지도 이름 → 반영 (K-apt 는 kapt-fill.yml 에서 따로)
+        # 기본 단계: 실거래 → 건축물대장 → 지도 이름 → 철거 확인(매달 한 번, 지도에 없는 단지 빼기) → 반영 (K-apt 는 kapt-fill.yml 에서 따로)
         # 공시가격(브이월드)은 해외 접속이 막혀 PC에서 따로 조회해 올림
-        run: python -u scripts/cloud_pipeline.py ${{ github.event.inputs.steps || 'collect building names index' }}
+        run: python -u scripts/cloud_pipeline.py ${{ github.event.inputs.steps || 'collect building names exist index' }}
 
       # 오류 검사 2: 올리기 전에 저장소 파일 검사, 지역 목록에 없는 파일이 있으면 목록에서 빼서 고침
       - name: 오류 검사 (올리기 전, 고칠 수 있으면 고침)
