@@ -944,6 +944,40 @@ def too_minor(s):
     return 0 < hh < 30 and max(g[3] for g in sales) <= 40000
 
 
+def link_renamed(items):
+    """신고 이름이 바뀌어 옛 이름으로 따로 떠 있는 단지 → 지금 이름 단지에 합치라고 표시 (사용자 결정 2026-12-14)
+    - 옛 단지: 2021년 이후 거래 없음
+    - 지금 단지: 2021년 이후 거래 있음 + (같은 동·지번, 또는 80m 안에 카카오 지도 이름이 같음) + 건축년도 차이 2년 이내
+      → 옛 단지에 "to": 지금 단지 id (앱 dataLoader.mergeRenamed 가 거래를 합치고 지금 단지 이름·지도 이름으로 보여줌)
+    - 같은 지번인데 건축년도가 2년 넘게 다르면 옛 건물을 헐고 새로 지은 것 → 옛 단지는 지도에서 뺌
+    돌려줌: (합친 수, 뺀 단지 목록)"""
+    def last(s):
+        return max(e[2] for e in s["g"])[:4]
+
+    def dist(a, b):
+        return ((a[0] - b[0]) * 111000) ** 2 + ((a[1] - b[1]) * 88000) ** 2
+
+    cur = [s for s in items if last(s) > "2020"]
+    linked, rebuilt = 0, []
+    for s in items:
+        s.pop("to", None)
+    for s in items:
+        if last(s) > "2020":
+            continue
+        same = [t for t in cur if t["dong"] == s["dong"] and t.get("jibun") and t.get("jibun") == s.get("jibun")]
+        near = [t for t in cur if s.get("pos") and t.get("pos") and s.get("mapName") and t.get("mapName") == s["mapName"]
+                and dist(s["pos"], t["pos"]) < 80 ** 2]
+        by = s.get("buildYear")
+        ok = lambda t: by and t.get("buildYear") and abs(int(t["buildYear"]) - int(by)) <= 2
+        tgt = next((t for t in same + near if ok(t)), None)
+        if tgt:
+            s["to"] = tgt["id"]
+            linked += 1
+        elif same and by and all(t.get("buildYear") and int(t["buildYear"]) > int(by) + 2 for t in same):
+            rebuilt.append(s)
+    return linked, rebuilt
+
+
 def step_enrich_and_index():
     bcache = load(bi.CACHE_FILE, {})
     ocache = load(op.CACHE, {})
@@ -966,6 +1000,16 @@ def step_enrich_and_index():
         items = [s for s in items if not app_hides(s) and not too_minor(s)]
         changed = len(items) != n0
         changed = add_year_prices(items, load(ROOT / "details" / f"{code}.json", {})) or changed
+        # 이름이 바뀐 옛 단지는 지금 이름 단지에 합치고, 같은 자리에 새로 지은 단지가 있으면 옛 단지는 뺌
+        before = [(s.get("id"), s.get("to")) for s in items]
+        n_link, rebuilt = link_renamed(items)
+        if rebuilt:
+            gone = {id(s) for s in rebuilt}
+            items = [s for s in items if id(s) not in gone]
+            changed = True
+        changed = changed or before != [(s.get("id"), s.get("to")) for s in items]
+        if n_link or rebuilt:
+            log(f"[목록] {code}: 이름 바뀐 단지 {n_link}곳 합침 표시, 새로 지어진 자리의 옛 단지 {len(rebuilt)}곳 뺌")
         extra = {}  # buildings/{코드}.json: 단지 상세를 열 때만 받는 건축물대장 추가 정보
         for s in items:
             info = bcache.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}")
