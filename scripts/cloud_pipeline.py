@@ -835,7 +835,8 @@ INFO_KEYS = ("fullName", "hhld", "useApr", "bcRat", "vlRat", "parking", "dongCnt
 
 # 카테고리(가격대·실거래 기준연도)용: 평형마다 연도별 "평균 거래가격" (이상거래 뺌) — 사용자 결정 2026-12-14
 # - 앱 상세 화면과 같이 전용면적 차이 1㎡ 이하는 한 평형으로 보고(AREA_GAP), 그 평형의 그 해 거래로 판단
-# - 이상거래: 그 평형·그 해 거래가격의 중간값보다 25% 넘게 싸거나 33% 넘게 비싼 거래는 평균에서 뺌
+# - 이상거래: 그 평형의 그 해·앞 해 거래가격 중간값보다 25% 넘게 싸거나 33% 넘게 비싼 거래는 평균에서 뺌
+#   (그 해 거래가 모두 이상거래면 그 해는 없는 것으로 → 앱은 그 앞 해 평균을 씀)
 #   (예: 천호동 삼익 24평 2026년 8~9억대 거래 속 5.4억 한 건). 월세는 보증금이 제각각이라 빼지 않음
 # - 2020년 이전(20)은 그 안에서 가장 최근 해(예: 2019년) 거래만
 # 형식: "연도:평균가격:평균월세:거래수,..." (예전 앱은 앞의 두세 값만 읽음)
@@ -874,7 +875,9 @@ def year_prices_cluster(gs):
         rows_by_yy[20] = [(g, r) for g, r in rows_by_yy[20] if int(str(r[0])[:4]) == last]
     per = {id(g): [] for g in gs}
     for yy, lst in rows_by_yy.items():
-        prices = sorted(r[2] for _, r in lst)
+        # 이상거래 기준(중간값)은 그 해 + 바로 앞 해 거래로: 그 해 거래가 한두 건뿐이어도 시세에서 크게 벗어난 거래를 걸러냄
+        # (예: 고덕리엔파크1단지 24평 2025년 9~10억, 2026년 6억 한 건 → 이상거래)
+        prices = sorted(r[2] for _, r in lst + rows_by_yy.get(yy - 1, []))
         med = prices[len(prices) // 2] if len(prices) % 2 else (prices[len(prices) // 2 - 1] + prices[len(prices) // 2]) / 2
         acc = {}
         for g, r in lst:
