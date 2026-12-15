@@ -987,6 +987,13 @@ def year_prices_cluster(gs):
             a[2] += 1
         for k, (ps, rs, n) in acc.items():
             per[k].append((yy, round(ps / n), round(rs / n), n))
+    # 이 면적의 거래가 모두 이상거래로 빠지면 빈 칸이 되어 앱이 멈췄음 (예: 공릉1단지 전세 24.79㎡)
+    # → 그 면적의 가장 최근 해 거래를 거르지 않고 평균
+    for g in gs:
+        if not per[id(g)] and g["r"]:
+            yy = max(_yy(r[0]) for r in g["r"])
+            rs_ = [r for r in g["r"] if _yy(r[0]) == yy]
+            per[id(g)].append((yy, round(sum(r[2] for r in rs_) / len(rs_)), round(sum(r[3] or 0 for r in rs_) / len(rs_)), len(rs_)))
     return {k: ",".join(f"{yy}:{p}:{rt}:{n}" for yy, p, rt, n in sorted(v)) for k, v in per.items()}
 
 
