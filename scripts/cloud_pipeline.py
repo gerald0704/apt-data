@@ -559,6 +559,26 @@ def kapt_extra_map(kcache):
     return out
 
 
+def _kname(s):
+    s = re.sub(r"\(.*?\)", "", s or "")
+    return re.sub(r"[\s\-·.,]|아파트|주상복합", "", s)
+
+
+def kapt_name_hit(c, codes_, apts, used):
+    """같은 법정동 K-apt 단지 중 이름이 같은 곳 하나 (아직 다른 단지와 짝이 없고, 세대수가 크게 다르지 않을 때만).
+    재개발로 새로 지은 단지는 K-apt 주소가 예전 지번이라 지번으로는 못 찾음 (예: 답십리파크자이 1014 ↔ K-apt '답십리동 25')"""
+    n = _kname(c.get("name"))
+    if len(n) < 3:
+        return None
+    hits = [x for x in codes_ if x not in used and _kname((apts.get(x) or {}).get("name")) == n]
+    if len(hits) != 1:
+        return None
+    hh, kh = (c.get("info") or {}).get("hhld"), (apts.get(hits[0]) or {}).get("hh")
+    if hh and kh and abs(hh - kh) > max(10, 0.15 * max(hh, kh)):
+        return None
+    return hits[0]
+
+
 def step_kapt():
     deadline = time.time() + minutes("KAPT_MINUTES", 10)
     key = (os.environ.get("KAPT_KEY") or "").strip()
@@ -581,6 +601,23 @@ def step_kapt():
     full = full_history_prefixes()
     rank = lambda c: full.index(c["sggCode"][:2]) if c["sggCode"][:2] in full else len(full)
     cs_all = sorted(all_complexes(), key=rank)  # 서울 → 경기 → 나머지
+    used_codes = lambda: {m["kaptCode"] for m in kcache["match"].values() if m and m.get("kaptCode")}
+    if kcache.get("nm") != 1:
+        # 한 번만: 지번으로 못 찾은 단지를 이미 받은 동 목록에서 이름·세대수로 다시 짝짓기 (조회 없음)
+        used = used_codes()
+        n_nm = 0
+        for c in cs_all:
+            if ck(c) not in kcache["match"] or kcache["match"][ck(c)] is not None:
+                continue
+            bj = codes.get(c["sggCode"], {}).get(c["dong"]) or codes.get(c["sggCode"], {}).get(c["dong"].split(" ")[0])
+            lst = kcache["dong"].get(c["sggCode"] + bj) if bj else None
+            if lst and (hit := kapt_name_hit(c, lst, kcache["apt"], used)):
+                kcache["match"][ck(c)] = {"kaptCode": hit}
+                used.add(hit)
+                n_nm += 1
+        kcache["nm"] = 1
+        save(KAPT_CACHE, kcache)
+        log(f"[K-apt] 이름으로 다시 짝짓기: {n_nm}곳 찾음")
 
     def stopped(name, e):
         if e.kind == "key":
@@ -600,6 +637,7 @@ def step_kapt():
             by_dong.setdefault(c["sggCode"] + bj, []).append(c)
     matched = 0
     checked = 0
+    used_set = used_codes()
     from concurrent.futures import ThreadPoolExecutor
     W = int(os.environ.get("KAPT_WORKERS", "6"))
 
@@ -623,6 +661,10 @@ def step_kapt():
             hit = next((code for code in kcache["dong"][bjd]
                         if want and (j := ki.jibun_of((kcache["apt"].get(code) or {}).get("addr"), c["dong"]))
                         and bi.parse_jibun(j) == want), None)
+            if not hit:  # 재개발 단지 등: K-apt 주소가 예전 지번 → 같은 동에서 이름·세대수로
+                hit = kapt_name_hit(c, kcache["dong"][bjd], kcache["apt"], used_set)
+                if hit:
+                    used_set.add(hit)
             kcache["match"][ck(c)] = {"kaptCode": hit} if hit else None  # None: K-apt 에 없는 단지(작은 단지 등)
             matched += bool(hit)
             checked += 1
