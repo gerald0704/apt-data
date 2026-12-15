@@ -1184,25 +1184,35 @@ def link_renamed(items):
     return linked, rebuilt
 
 
-MOVERS_DAYS = 7      # '이번 주' = 최근 7일 안에 새로 신고된 거래
 MOVERS_PREV = 3      # 비교 기준: 그 평형의 그 전 거래 3건 평균 (1년 안)
 MOVERS_MAX = 0.5     # 50% 넘게 차이 나면 특수 거래(가족 간 등)로 보고 뺌
 
 
-def weekly_movers(items, details, new_trades, today=None):
+def movers_week(today=None):
+    """주간 등락 기간: 지난주 월요일 ~ 일요일 (매주 월요일에 바뀜, 사용자 요청 2026-12-15 '매주 업데이트')"""
+    today = today or date.today()
+    end = today - timedelta(days=today.weekday() + 1)  # 지난 일요일
+    return end - timedelta(days=6), end
+
+
+def weekly_movers(items, details, new_trades, start=None, end=None):
     """주간 상승·하락 단지 (사용자 요청 2026-12-15): 매매만, 평형(전용 1㎡ 이내 묶음)마다
-    최근 7일 안에 새로 신고된 거래 평균 ↔ 그 전 거래 최근 3건 평균(1년 안) → 변동률.
+    지난주(월~일) 새로 신고된 거래 평균 ↔ 그 전 거래 최근 3건 평균(1년 안) → 변동률.
     (계약일 기준으로 하면 신고가 계약 뒤 최대 30일이라 이번 주 계약은 거의 안 보여서 '신고된 날' 기준)
     직거래는 뺌(가족 간 거래 등 시세와 먼 경우가 많음).
     결과: [시군구, id, 면적, 새 거래 평균, 이전 평균, 변동률%, 새 거래 수, 새 거래 중 가장 최근 계약일]"""
-    today = today or date.today()
-    since = (today - timedelta(days=MOVERS_DAYS - 1)).isoformat()
-    year_ago = (today - timedelta(days=365)).isoformat()
+    if start is None:
+        start, end = movers_week()
+    since, until = start.isoformat(), end.isoformat()
+    year_ago = (end - timedelta(days=365)).isoformat()
     groups = (details or {}).get("groups") or []
     fresh = defaultdict(list)  # (동, 지번, 이름) → [(면적, 계약일, 층, 가격)]
+    later = defaultdict(list)  # 기간 뒤에 신고된 거래 → '그 전 거래'에서도 뺌
     for r in new_trades or []:
-        if r[0] >= since and not r[8]:
+        if since <= r[0] <= until and not r[8]:
             fresh[(r[1], r[2], r[3])].append((r[4], r[5], r[6], r[7]))
+        elif r[0] > until:
+            later[(r[1], r[2], r[3])].append((r[4], r[5], r[6], r[7]))
     out = []
     for s in items:
         i = s.get("id")
@@ -1217,7 +1227,7 @@ def weekly_movers(items, details, new_trades, today=None):
             now = [x for x in mine if x[0] in areas]
             if not now:
                 continue
-            taken = Counter((x[1], x[2], x[3]) for x in now)
+            taken = Counter((x[1], x[2], x[3]) for x in now + [x for x in later.get((s["dong"], s.get("jibun", ""), s["name"]), []) if x[0] in areas])
             prev = []
             for r in sorted((r for g in cl for r in g["r"]), key=lambda r: r[0], reverse=True):
                 k = (r[0], r[1], r[2])
@@ -1255,6 +1265,9 @@ def step_enrich_and_index():
     index = []
     movers = []
     new_trades = load(NEW_TRADES_FILE, {})
+    # 주간 등락은 매주 한 번(월요일): 가진 목록이 지난주 일요일까지를 담고 있으면 그대로 둠
+    mv_start, mv_end = movers_week()
+    remake_movers = (load(ROOT / "movers.json", {}).get("to") or "") < mv_end.isoformat()
     hidden = load(STATE / "hidden_complexes.json", {})
     noname = load(NONAME_FILE, {})
     for f in sorted((ROOT / "regions").glob("*.json")):
@@ -1330,7 +1343,8 @@ def step_enrich_and_index():
                     break
         if changed:
             save(f, items)
-        movers += weekly_movers(items, load(ROOT / "details" / f"{code}.json", {}), new_trades.get(code))
+        if remake_movers:
+            movers += weekly_movers(items, load(ROOT / "details" / f"{code}.json", {}), new_trades.get(code), mv_start, mv_end)
         bf = ROOT / "buildings" / f"{code}.json"
         if extra and load(bf, None) != extra:
             bf.parent.mkdir(exist_ok=True)
@@ -1349,9 +1363,9 @@ def step_enrich_and_index():
     from datetime import datetime, timezone
     stamp = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
     # 주간 상승·하락 목록 (앱 '주간 등락' 버튼): 변동률 큰 순서는 앱이 정렬
-    save(ROOT / "movers.json", {"updated": stamp, "from": (date.today() - timedelta(days=MOVERS_DAYS - 1)).isoformat(),
-                                "to": date.today().isoformat(), "items": movers})
-    log(f"[주간 등락] 이번 주 거래가 있는 평형 {len(movers)}개")
+    if remake_movers:
+        save(ROOT / "movers.json", {"updated": stamp, "from": mv_start.isoformat(), "to": mv_end.isoformat(), "items": movers})
+        log(f"[주간 등락] {mv_start}~{mv_end} 신고 거래 기준, 평형 {len(movers)}개")
     save(ROOT / "index.json", {"updated": stamp, "period": "2006년부터 (서울 → 경기 → 전국 순으로 채우는 중)", "regions": index})
     done = sum(1 for p in progress.values() if p.get("rent"))
     ten = sum(1 for c, p in progress.items() if p.get("months", 0) >= 120)
