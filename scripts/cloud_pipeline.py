@@ -744,6 +744,14 @@ def step_kapt():
             if kcache["fee"][code].get("tried") != today and (kcache["fee"][code].get("ym") or "") < months[0]]
 
     def one(code):
+        try:
+            return one_(code)
+        except ki.KaptError as e:
+            if e.kind != "other":
+                raise
+            return code, None  # 접속 끊김 등: 이 단지만 건너뛰고 다음 실행에 다시 (예전엔 작업 전체가 멈췄음)
+
+    def one_(code):
         a = kcache["apt"].get(code) or {}
         if "area" not in a:  # 전용면적 합을 받기 전에 저장된 기본 정보 → 다시 받음
             a = kcache["apt"][code] = ki.basic_summary(ki.basic(key, code))
@@ -758,21 +766,30 @@ def step_kapt():
         e["tried"] = today
         return code, e
 
-    n = 0
+    n = skipped = bad_rounds = 0
     try:
         with ThreadPoolExecutor(W) as ex:
             for i in range(0, len(todo), 60):
                 if time.time() > deadline:
                     break
+                fails = 0
                 for code, e in ex.map(one, todo[i:i + 60]):
+                    if e is None:
+                        fails += 1
+                        continue
                     kcache["fee"][code] = e
                     n += 1
                 save(KAPT_CACHE, kcache)
+                skipped += fails
+                bad_rounds = bad_rounds + 1 if fails == len(todo[i:i + 60]) else 0
+                if bad_rounds >= 3:  # 60곳씩 세 번 내리 모두 실패 → 서버가 막힌 것, 다음 실행에
+                    log("[K-apt] 공용관리비: 서버 접속이 계속 안 돼 멈춤 - 다음 실행에 이어서")
+                    break
     except ki.KaptError as e:
         stopped("공용관리비", e)
     save(KAPT_CACHE, kcache)
     have = sum(1 for code in codes_fee if kcache["fee"][code].get("v"))
-    log(f"[K-apt] 공용관리비: 이번에 {n}개 단지 조회 (남은 {len(todo) - n}개), 자료 있는 단지 {have}/{len(codes_fee)}개 ({months[0]} 기준)")
+    log(f"[K-apt] 공용관리비: 이번에 {n}개 단지 조회, 접속 실패로 건너뜀 {skipped}개 (남은 {len(todo) - n}개), 자료 있는 단지 {have}/{len(codes_fee)}개 ({months[0]} 기준)")
     checkpoint("K-apt")
     return matched + n
 
