@@ -55,11 +55,19 @@ def _pace():
         time.sleep(t - now)
 
 
+# 이 시각(time.time())이 지나면 더 기다리지 않고 바로 실패로 (작업이 시간 제한에 걸려 강제로 끊기면 받은 자료도 못 올림)
+DEADLINE = [None]
+
+
 def call(op, key, params):
+    if DEADLINE[0] and time.time() > DEADLINE[0]:
+        raise KaptError("작업 시간 끝")
     k = key if "%" in key else urllib.parse.quote(key, safe="")
     url = f"{BASE}/{op}?serviceKey={k}&" + urllib.parse.urlencode({**params, "_type": "json"})
     text = ""
     for i in range(8):
+        if i and DEADLINE[0] and time.time() > DEADLINE[0]:
+            raise KaptError("작업 시간 끝")
         _pace()
         try:
             with urllib.request.urlopen(url, timeout=20) as r:

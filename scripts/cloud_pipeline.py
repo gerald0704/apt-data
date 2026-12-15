@@ -581,6 +581,7 @@ def kapt_name_hit(c, codes_, apts, used):
 
 def step_kapt():
     deadline = time.time() + minutes("KAPT_MINUTES", 10)
+    ki.DEADLINE[0] = deadline + 120  # 마지막 조회도 2분 안에 끝냄 → 받은 자료 저장·올리기까지 시간 안에
     key = (os.environ.get("KAPT_KEY") or "").strip()
     if not key:
         log("[K-apt] 건너뜀 (KAPT_KEY 없음)")
@@ -744,6 +745,8 @@ def step_kapt():
             if kcache["fee"][code].get("tried") != today and (kcache["fee"][code].get("ym") or "") < months[0]]
 
     def one(code):
+        if time.time() > deadline:
+            return code, None  # 시간 끝: 남은 단지는 다음 실행에
         try:
             return one_(code)
         except ki.KaptError as e:
