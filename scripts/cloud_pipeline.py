@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -151,7 +152,7 @@ def checkpoint(msg, force=False):
     def git(*a):
         return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True)
 
-    git("add", "regions", "details", "index.json", "state", *(["buildings"] if (ROOT / "buildings").exists() else []))
+    git("add", "regions", "details", "index.json", "state", *(["movers.json"] if (ROOT / "movers.json").exists() else []), *(["buildings"] if (ROOT / "buildings").exists() else []))
     if git("diff", "--cached", "--quiet").returncode == 0:
         return
     git("commit", "-q", "-m", f"중간 저장: {msg}")
@@ -278,6 +279,72 @@ def step_collect():
         if stop:
             break
     return built
+
+
+REFRESH_FILE = STATE / "refresh.json"
+NEW_TRADES_FILE = STATE / "new_trades.json"  # {시군구: [[처음 본 날, 동, 지번, 이름, 면적, 계약일, 층, 가격, 직거래], ...]}
+REFRESH_BACK = 2  # 이번 달 + 앞의 2달 (실거래 신고는 계약 뒤 30일 안, 취소 신고도 반영)
+
+
+def step_refresh():
+    """매시간 최근 달 실거래 갱신 (2026-12-15): 예전엔 '지난달까지'를 달이 바뀔 때만 받아서
+    이번 달 거래와 늦게 신고된 지난달 거래가 한 달 가까이 안 들어왔음.
+    지역마다 최근 3달만 새로 받아 기존 자료에 덮어씀 (오래 갱신 안 된 지역부터, 시간 안에서)"""
+    deadline = time.time() + minutes("REFRESH_MINUTES", 25)
+    key = ct.read_first_line(ct.CONFIG_FILE)
+    if not key:
+        return 0
+    progress = load(PROGRESS, {})
+    t = date.today()
+    first = t.year * 12 + t.month - 1 - REFRESH_BACK
+    cutoff = f"{first // 12}-{first % 12 + 1:02d}"
+    ymds = [f"{m // 12}{m % 12 + 1:02d}" for m in range(first, t.year * 12 + t.month)]
+    done = load(REFRESH_FILE, {})
+    targets = [g for g in ct.load_sigungu()
+               if g["code"] not in bs.EXCLUDE_SGG and not needs_work(g["code"], progress.get(g["code"], {}))
+               and (ROOT / "regions" / f"{g['code']}.json").exists()]
+    targets.sort(key=lambda g: done.get(g["code"], ""))
+    kakao = ct.read_first_line(ct.KAKAO_FILE)
+    bcache = load(STATE / "building_cache.json", {})
+    ocache = load(STATE / "official_cache.json", {})
+    from datetime import datetime, timezone
+    n = added = 0
+    for g in targets:
+        if time.time() > deadline:
+            break
+        fresh = []
+        try:
+            for kind in ("매매", "전월세"):
+                for ymd in ymds:
+                    fresh += [ct.normalize(row, kind, g) for row in ct.fetch_month(ct.APIS[kind], key, g["code"], ymd)]
+                    time.sleep(0.05)
+        except ct.ApiError as e:
+            log(f"[실거래 갱신] {g['sido']} {g['name']}: {str(e)[:80]}")
+            if "LIMITED" in str(e) or "429" in str(e):
+                break
+            continue
+        old = load(ROOT / "regions" / f"{g['code']}.json", [])
+        if not old:
+            continue
+        (summary, details, _), n_new, new_rows = bs.refresh_region(
+            g, fresh, cutoff, old, load(ROOT / "details" / f"{g['code']}.json", {}), kakao, bcache, ocache)
+        if not summary:
+            continue
+        save(ROOT / "regions" / f"{g['code']}.json", summary)
+        save(ROOT / "details" / f"{g['code']}.json", details)
+        done[g["code"]] = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
+        save(REFRESH_FILE, done)
+        # 새로 신고된 매매 거래 기록 (주간 등락): 처음 본 날과 함께, 14일 지난 것은 지움
+        today_s = date.today().isoformat()
+        keep_from = (date.today() - timedelta(days=14)).isoformat()
+        nt = load(NEW_TRADES_FILE, {})
+        nt[g["code"]] = [r for r in nt.get(g["code"], []) if r[0] >= keep_from] + [[today_s, *r] for r in new_rows]
+        save(NEW_TRADES_FILE, nt)
+        n += 1
+        added += n_new
+        checkpoint(f"실거래 갱신 {g['name']}")
+    log(f"[실거래 갱신] 최근 3달({cutoff}~) 다시 받은 지역 {n}곳 / {len(targets)}곳, 새 단지 {added}개")
+    return n
 
 
 # ---------------------------------------------------------------- 2·3) 건축물대장·공시가격
@@ -1117,6 +1184,66 @@ def link_renamed(items):
     return linked, rebuilt
 
 
+MOVERS_DAYS = 7      # '이번 주' = 최근 7일 안에 새로 신고된 거래
+MOVERS_PREV = 3      # 비교 기준: 그 평형의 그 전 거래 3건 평균 (1년 안)
+MOVERS_MAX = 0.5     # 50% 넘게 차이 나면 특수 거래(가족 간 등)로 보고 뺌
+
+
+def weekly_movers(items, details, new_trades, today=None):
+    """주간 상승·하락 단지 (사용자 요청 2026-12-15): 매매만, 평형(전용 1㎡ 이내 묶음)마다
+    최근 7일 안에 새로 신고된 거래 평균 ↔ 그 전 거래 최근 3건 평균(1년 안) → 변동률.
+    (계약일 기준으로 하면 신고가 계약 뒤 최대 30일이라 이번 주 계약은 거의 안 보여서 '신고된 날' 기준)
+    직거래는 뺌(가족 간 거래 등 시세와 먼 경우가 많음).
+    결과: [시군구, id, 면적, 새 거래 평균, 이전 평균, 변동률%, 새 거래 수, 새 거래 중 가장 최근 계약일]"""
+    today = today or date.today()
+    since = (today - timedelta(days=MOVERS_DAYS - 1)).isoformat()
+    year_ago = (today - timedelta(days=365)).isoformat()
+    groups = (details or {}).get("groups") or []
+    fresh = defaultdict(list)  # (동, 지번, 이름) → [(면적, 계약일, 층, 가격)]
+    for r in new_trades or []:
+        if r[0] >= since and not r[8]:
+            fresh[(r[1], r[2], r[3])].append((r[4], r[5], r[6], r[7]))
+    out = []
+    for s in items:
+        i = s.get("id")
+        if s.get("to") or not isinstance(i, int) or i >= len(groups):
+            continue
+        mine = fresh.get((s["dong"], s.get("jibun", ""), s["name"]))
+        if not mine:
+            continue
+        dg = [g for g in groups[i] if g.get("r") and g["t"] == "매매"]
+        for cl in _cluster(dg):
+            areas = {g["a"] for g in cl}
+            now = [x for x in mine if x[0] in areas]
+            if not now:
+                continue
+            taken = Counter((x[1], x[2], x[3]) for x in now)
+            prev = []
+            for r in sorted((r for g in cl for r in g["r"]), key=lambda r: r[0], reverse=True):
+                k = (r[0], r[1], r[2])
+                if taken[k] > 0:
+                    taken[k] -= 1
+                    continue
+                if r[0] < year_ago:
+                    break
+                if len(r) > 4 and r[4] and len(r[4]) > 2 and str(r[4][2])[2:3] == "직":
+                    continue
+                prev.append(r)
+                if len(prev) >= MOVERS_PREV:
+                    break
+            if not prev:
+                continue
+            p_now = sum(x[3] for x in now) / len(now)
+            p_prev = sum(r[2] for r in prev) / len(prev)
+            pct = (p_now - p_prev) / p_prev
+            if abs(pct) > MOVERS_MAX or abs(pct) < 0.001:
+                continue
+            main = max(cl, key=lambda g: len(g["r"]))
+            out.append([s["sggCode"], i, main["a"], round(p_now), round(p_prev), round(pct * 100, 1),
+                        len(now), max(x[1] for x in now)])
+    return out
+
+
 def step_enrich_and_index():
     bcache = load(bi.CACHE_FILE, {})
     ocache = load(op.CACHE, {})
@@ -1126,6 +1253,8 @@ def step_enrich_and_index():
     sgg_map = {s["code"]: s for s in ct.load_sigungu()}
     years = (date.today().year, date.today().year - 1)
     index = []
+    movers = []
+    new_trades = load(NEW_TRADES_FILE, {})
     hidden = load(STATE / "hidden_complexes.json", {})
     noname = load(NONAME_FILE, {})
     for f in sorted((ROOT / "regions").glob("*.json")):
@@ -1201,6 +1330,7 @@ def step_enrich_and_index():
                     break
         if changed:
             save(f, items)
+        movers += weekly_movers(items, load(ROOT / "details" / f"{code}.json", {}), new_trades.get(code))
         bf = ROOT / "buildings" / f"{code}.json"
         if extra and load(bf, None) != extra:
             bf.parent.mkdir(exist_ok=True)
@@ -1218,6 +1348,10 @@ def step_enrich_and_index():
     # 갱신 표시는 '날짜 시각'(한국시간): 앱은 이 값이 바뀌면 지역 파일을 새로 받음 (같은 날 여러 번 갱신돼도 반영)
     from datetime import datetime, timezone
     stamp = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
+    # 주간 상승·하락 목록 (앱 '주간 등락' 버튼): 변동률 큰 순서는 앱이 정렬
+    save(ROOT / "movers.json", {"updated": stamp, "from": (date.today() - timedelta(days=MOVERS_DAYS - 1)).isoformat(),
+                                "to": date.today().isoformat(), "items": movers})
+    log(f"[주간 등락] 이번 주 거래가 있는 평형 {len(movers)}개")
     save(ROOT / "index.json", {"updated": stamp, "period": "2006년부터 (서울 → 경기 → 전국 순으로 채우는 중)", "regions": index})
     done = sum(1 for p in progress.values() if p.get("rent"))
     ten = sum(1 for c, p in progress.items() if p.get("months", 0) >= 120)
@@ -1339,6 +1473,7 @@ if __name__ == "__main__":
         step_diag()
     if "collect" in only:
         step_collect()
+        step_refresh()
     if "building" in only:
         step_building()
     if "official" in only:

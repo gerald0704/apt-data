@@ -53,13 +53,7 @@ def build_region(sgg, kakao_key, naver_keys, bcache, ocache):
         return None
 
     # 단지별·유형별·면적별 묶기 (collect_trades 와 같은 규칙)
-    groups, info = defaultdict(list), {}
-    for t in trades:
-        if t.get("canceled") or EXCLUDE_NAME.search(t.get("name", "")):
-            continue
-        ck = (t["dong"], t["jibun"], t["name"])
-        info.setdefault(ck, t)
-        groups[(ck, t["type"], t["area"])].append(t)
+    groups, info = _group_trades(trades)
 
     complexes = {}
     for ck, t in info.items():
@@ -86,8 +80,106 @@ def build_region(sgg, kakao_key, naver_keys, bcache, ocache):
     else:
         for c in clist:
             c["pos"] = None
+    return finish_region(clist, [], bcache, ocache)
 
-    payload = {"complexes": clist}
+
+def _group_trades(trades):
+    """거래 → {(단지키, 유형, 면적): [거래...]} (취소·제외 이름 뺌), {단지키: 첫 거래}"""
+    groups, info = defaultdict(list), {}
+    for t in trades:
+        if t.get("canceled") or EXCLUDE_NAME.search(t.get("name", "")):
+            continue
+        ck = (t["dong"], t["jibun"], t["name"])
+        info.setdefault(ck, t)
+        groups[(ck, t["type"], t["area"])].append(t)
+    return groups, info
+
+
+def refresh_region(sgg, fresh, cutoff, old_summary, old_details, kakao_key, bcache, ocache):
+    """최근 몇 달만 새로 받아 기존 자료에 덮어쓰기 (매시간 실거래 갱신용, 2026-12-15).
+    - fresh: cutoff('YYYY-MM') 이후 달의 거래 전부 (매매+전월세, 새로 받은 것)
+    - 기존 자료에서 cutoff 이후 달의 월평균(m)·거래(r)를 지우고 새로 받은 것으로 채움 (취소된 거래는 빠짐)
+    - 지도에 남아 있는 단지(old_summary)만 이어받음. 빠진 단지는 매달 전체 다시 받기 때 돌아옴
+    - 처음 거래가 생긴 단지는 새로 추가(좌표 찾기)"""
+    cut_idx = ct.ym_index(cutoff)
+    old_groups = old_details.get("groups") or []
+    from collections import Counter
+    clist, by_ck = [], {}
+    old_recent = defaultdict(Counter)
+    # 단지 주소 목록(keys)이 있으면 지도에서 뺀 단지까지 모두 이어받음, 없으면(예전 자료) 지도에 있는 단지만
+    keys = old_details.get("keys")
+    if keys and len(keys) == len(old_groups):
+        ids = [{"id": i, "dong": k[0], "jibun": k[1], "name": k[2], "buildYear": k[3], "pos": k[4]} for i, k in enumerate(keys)]
+    else:
+        ids = old_summary
+    for s in ids:
+        i = s.get("id")
+        if not isinstance(i, int) or i >= len(old_groups):
+            continue
+        ck = (s["dong"], s.get("jibun", ""), s["name"])
+        if ck in by_ck:
+            continue
+        gs = []
+        for g in old_groups[i]:
+            if g["t"] == "매매":  # 새로 신고된 거래를 찾으려고 기존 최근 달 거래를 기억
+                for x in g.get("r") or []:
+                    if x[0][:7] >= cutoff:
+                        old_recent[(ck, g["a"])][tuple(x[:4])] += 1
+            m = [x for x in g.get("m") or [] if x[0] < cut_idx]
+            r = [x for x in g.get("r") or [] if x[0][:7] < cutoff]
+            if r or m:
+                gs.append({"t": g["t"], "a": g["a"], "m": m, "r": r})
+        c = {"sido": sgg["sido"], "sgg": sgg["name"], "sggCode": sgg["code"], "dong": s["dong"],
+             "jibun": s.get("jibun", ""), "name": s["name"], "buildYear": s.get("buildYear"),
+             "geoKey": "|".join([sgg["code"], *ck]), "pos": s.get("pos"), "groups": gs}
+        by_ck[ck] = c
+        clist.append(c)
+    groups, info = _group_trades(fresh)
+    new = []
+    for ck, t in info.items():
+        if ck not in by_ck:
+            c = {"sido": sgg["sido"], "sgg": sgg["name"], "sggCode": sgg["code"], "dong": t["dong"],
+                 "jibun": t["jibun"], "name": t["name"], "buildYear": t["buildYear"],
+                 "geoKey": "|".join([sgg["code"], *ck]), "groups": []}
+            by_ck[ck] = c
+            clist.append(c)
+            new.append(c)
+    added = []  # 이번에 처음 보이는 매매 거래 (주간 등락용): [동, 지번, 이름, 면적, 계약일, 층, 가격, 직거래면 1]
+    for (ck, ttype, area), items in groups.items():
+        if ttype == "매매":
+            seen = old_recent[(ck, area)]
+            for x in items:
+                k = (x["date"], x["floor"], x["price"], x["rent"])
+                if seen[k] > 0:
+                    seen[k] -= 1
+                else:
+                    ex = x.get("extra") or []
+                    added.append([*ck, area, x["date"], x["floor"], x["price"], int(len(ex) > 4 and ex[4] == "직거래")])
+        c = by_ck[ck]
+        g = next((g for g in c["groups"] if g["t"] == ttype and g["a"] == area), None)
+        if g is None:
+            g = {"t": ttype, "a": area, "m": [], "r": []}
+            c["groups"].append(g)
+        monthly = defaultdict(list)
+        for x in items:
+            monthly[x["date"][:7]].append(x["price"])
+        g["m"] = sorted(g["m"] + [[ct.ym_index(ym), round(sum(v) / len(v)), len(v)] for ym, v in monthly.items()])
+        rows = [[x["date"], x["floor"], x["price"], x["rent"]] + ([x["extra"]] if x.get("extra") else []) for x in items]
+        g["r"] = sorted(rows + g["r"], key=lambda x: x[0], reverse=True)[:ct.RECENT_PER_GROUP[ttype]]
+    for c in clist:
+        c["groups"] = [g for g in c["groups"] if g["r"]]
+    clist = [c for c in clist if c["groups"]]
+    if new:
+        if kakao_key:
+            ct.geocode_complexes(new, kakao_key, None)
+        else:
+            for c in new:
+                c["pos"] = None
+    return finish_region(clist, old_details.get("agents") or [], bcache, ocache), len(new), added
+
+
+def finish_region(clist, agents, bcache, ocache):
+    payload = {"complexes": clist, "agents": list(agents)}
     ct.compact_details(payload)  # 상세 항목 줄이기 + 중개사 지역표(agents)
 
     summary, details = [], []
@@ -111,7 +203,9 @@ def build_region(sgg, kakao_key, naver_keys, bcache, ocache):
     pos = [c["pos"] for c in clist if c.get("pos")]
     bbox = ([min(p[0] for p in pos), min(p[1] for p in pos), max(p[0] for p in pos), max(p[1] for p in pos)]
             if pos else None)
-    return summary, {"agents": payload["agents"], "groups": details}, bbox
+    # keys: 단지마다 [동, 지번, 이름, 건축년도, 좌표] — 매시간 최근 달 갱신(refresh_region)이 지도에서 뺀 단지까지 이어받는 데 씀
+    keys = [[c["dong"], c["jibun"], c["name"], c.get("buildYear"), c.get("pos")] for c in clist]
+    return summary, {"agents": payload["agents"], "groups": details, "keys": keys}, bbox
 
 
 def main():

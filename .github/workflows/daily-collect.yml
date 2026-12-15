@@ -88,7 +88,7 @@ jobs:
       - name: 결과 올리기
         if: always()
         run: |
-          git add regions details index.json state && if [ -d buildings ]; then git add buildings; fi
+          git add regions details index.json state && if [ -f movers.json ]; then git add movers.json; fi && if [ -d buildings ]; then git add buildings; fi
           if git diff --cached --quiet; then
             echo "바뀐 내용 없음"
           else
