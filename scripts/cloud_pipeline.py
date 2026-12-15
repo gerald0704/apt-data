@@ -518,11 +518,11 @@ FEE_LAG = 2       # 가장 빠르게 올라올 수 있는 달 (12월이면 10월
 FEE_BACK = 5      # 자료가 하나도 없는 단지는 몇 달 전까지 거슬러 찾을지
 
 
-def fee_months():
+def fee_months(back=FEE_BACK):
     """관리비를 찾아볼 달, 최신부터 (예: 2026년 12월 → 202610, 202609, … 202606). 달이 바뀌면 저절로 밀림"""
     t = date.today()
     end = t.year * 12 + t.month - 1 - FEE_LAG
-    return [f"{m // 12}{m % 12 + 1:02d}" for m in range(end, end - FEE_BACK, -1)]
+    return [f"{m // 12}{m % 12 + 1:02d}" for m in range(end, end - back, -1)]
 
 
 def fee_entry(v):
@@ -741,8 +741,20 @@ def step_kapt():
         kcache["fee"][code] = fee_entry(kcache["fee"].get(code))
     today = date.today().isoformat()
     # 오늘 아직 확인 안 했고, 가진 자료가 가장 빠른 달보다 오래된 단지만
-    todo = [code for code in codes_fee
-            if kcache["fee"][code].get("tried") != today and (kcache["fee"][code].get("ym") or "") < months[0]]
+    week_ago = (date.today() - timedelta(days=7)).isoformat()
+    months_long = fee_months(12)
+
+    def need(code):
+        e = kcache["fee"][code]
+        if not e.get("v") and e.get("tried"):
+            # 12달 거슬러 찾아도 없던 단지(lb 표시): 일주일마다 한 번. 예전에 5달만 찾아본 단지는 바로 다시
+            return e["tried"] <= week_ago or not e.get("lb")
+        return e.get("tried") != today and (e.get("ym") or "") < months[0]
+
+    # 한 번도 조회 안 한 단지(새로 짝지은 곳 등) → 관리비가 없는 단지 → 새 달 확인 순서
+    # (예전엔 지역 순서라 이미 관리비가 있는 단지의 새 달 확인에 밀려 새 단지가 며칠씩 비었음)
+    todo = sorted((code for code in codes_fee if need(code)),
+                  key=lambda code: 0 if not kcache["fee"][code].get("tried") else 1 if not kcache["fee"][code].get("v") else 2)
 
     def one(code):
         if time.time() > deadline:
@@ -759,13 +771,15 @@ def step_kapt():
         if "area" not in a:  # 전용면적 합을 받기 전에 저장된 기본 정보 → 다시 받음
             a = kcache["apt"][code] = ki.basic_summary(ki.basic(key, code))
         e = dict(kcache["fee"].get(code) or {})
-        for ym in months:
+        for ym in (months if e.get("ym") else months_long):  # 자료 없는 단지는 12달 전까지 찾아봄
             if e.get("ym") and ym <= e["ym"]:
                 break  # 이미 가진 자료보다 오래된 달은 볼 필요 없음
             v = ki.fee_month(key, code, ym)
             if v:
                 e.update(ym=ym, v=v)
                 break
+        if not e.get("v"):
+            e["lb"] = 1  # 12달까지 찾아봄
         e["tried"] = today
         return code, e
 
