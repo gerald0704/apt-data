@@ -939,6 +939,32 @@ def _clean_name(name):
     return name.strip()
 
 
+LOT_CACHE = STATE / "mapname_lot.json"  # "시군구|동|지번|이름" → 그 지번에 있는 카카오 지도 아파트 이름 ("" = 없음)
+
+
+def _nospace(s):
+    return re.sub(r"\s", "", s or "")
+
+
+def lot_map_name(key, c):
+    """카카오 지도에서 주소가 이 단지 지번과 똑같은 아파트 이름 (사용자 요구 2026-12-16: 지도 이름 그대로).
+    가까운 아파트가 아니라 '같은 지번'만 인정 → 옆 단지 이름이 붙지 않음. 공사 중('예정')은 뺌"""
+    lat, lng = c["pos"]
+    want = _nospace(f"{c['dong']} {c.get('jibun', '')}")
+    full = (c.get("info") or {}).get("fullName")
+    for q in dict.fromkeys(x for x in (c["name"], full, "아파트") if x):
+        hits = {}
+        for d in _kakao_places(key, q, lat, lng, 400):
+            pn = d.get("place_name", "")
+            if "아파트" not in d.get("category_name", "") or "예정" in pn or any(w in pn for w in _SKIP_WORDS):
+                continue
+            if _nospace(d.get("address_name")).endswith(want):
+                hits.setdefault(_clean_name(pn), int(d.get("distance") or 9999))
+        if hits:
+            return min(hits, key=hits.get)
+    return ""
+
+
 def map_name(key, c):
     """단지 위치 근처에서 분류가 '아파트'인 카카오맵 장소 이름 찾기 (예: 코오롱 → 당산코오롱아파트)"""
     lat, lng = c["pos"]
@@ -1034,6 +1060,27 @@ def step_names():
         time.sleep(0.03)
     save(NAME_CACHE, cache)
     log(f"[지도 이름] 이번에 {n}개 찾음")
+    # 가까운 아파트 이름이 신고 이름과 달라 버려졌거나 못 찾은 단지 → 같은 지번의 지도 이름
+    lot = load(LOT_CACHE, {})
+    todo = [c for c in all_complexes() if c.get("pos") and ck(c) in cache and ck(c) not in lot
+            and not (cache[ck(c)] and name_matches(c["name"], cache[ck(c)]))]
+    m = 0
+    for c in todo:
+        if time.time() > deadline:
+            break
+        try:
+            lot[ck(c)] = lot_map_name(key, c)
+            m += 1
+        except urllib.error.HTTPError as e:
+            log(f"[지도 이름] 지번 일치 중단: HTTP {e.code}")
+            break
+        except Exception:
+            continue
+        if m % 300 == 0:
+            save(LOT_CACHE, lot)
+        time.sleep(0.03)
+    save(LOT_CACHE, lot)
+    log(f"[지도 이름] 같은 지번 이름: 이번에 {m}개 확인, {sum(1 for c in todo[:m] if lot.get(ck(c)))}개 찾음 (남은 {len(todo) - m}개)")
     return n
 
 
@@ -1270,6 +1317,7 @@ def step_enrich_and_index():
     bcache = load(bi.CACHE_FILE, {})
     ocache = load(op.CACHE, {})
     ncache = load(NAME_CACHE, {})
+    lot = load(LOT_CACHE, {})
     kextra = kapt_extra_map(load(KAPT_CACHE, {}))
     progress = load(PROGRESS, {})
     sgg_map = {s["code"]: s for s in ct.load_sigungu()}
@@ -1338,6 +1386,8 @@ def step_enrich_and_index():
             mname = ncache.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}|{s['name']}")
             if mname and not name_matches(s["name"], mname):
                 mname = None  # 옆 단지 이름이 잘못 잡힌 경우 → 원래 이름 사용
+            if not mname:
+                mname = lot.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}|{s['name']}") or None  # 같은 지번의 지도 이름
             if is_noname(s["name"]):
                 mname = noname.get(f"{s['sggCode']}|{s['dong']}|{s.get('jibun', '')}") or None
             if s.get("mapName") != mname:
