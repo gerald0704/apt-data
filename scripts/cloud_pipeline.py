@@ -904,19 +904,31 @@ def _pick_apartment(docs, max_dist):
     return None
 
 
-def _name_core(s):
-    s = re.sub(r"\(.*?\)", "", s)
-    return re.sub(r"아파트|APT|apt|주상복합|단지|차|\s", "", s)
+# 영문 글자 → 한글 읽기 (신고 이름 '아이엔에스새터' ↔ 지도 이름 'INS새터아파트', 'SK' ↔ '에스케이')
+_ABC = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "에이 비 씨 디 이 에프 지 에이치 아이 제이 케이 엘 엠 엔 오 피 큐 알 에스 티 유 브이 더블유 엑스 와이 지".split()))
 
 
-def name_matches(orig, mapname):
-    """카카오맵 이름이 실거래 신고 이름과 같은 단지인지 (글자가 절반 이상 겹치거나 한쪽이 다른 쪽을 포함)"""
-    a, b = _name_core(orig), _name_core(mapname)
+def _name_core(s, hangul=False):
+    t = re.sub(r"\(.*?\)", "", s)
+    if not re.sub(r"\s", "", t):
+        t = re.sub(r"[()]", "", s)  # 이름 전체가 괄호 안 '(아이엔에스새터)' → 괄호만 뺌
+    t = re.sub(r"아파트|APT|apt|주상복합|단지|차|\s", "", t)
+    return "".join(_ABC.get(ch, ch) for ch in t.upper()) if hangul else t
+
+
+def _close(a, b, short_ok=True):
     if not a or not b:
         return False
     if a in b or b in a:
         return True
-    return len(set(a) & set(b)) / len(set(a)) >= 0.5
+    return (short_ok or len(set(a)) >= 3) and len(set(a) & set(b)) / len(set(a)) >= 0.5
+
+
+def name_matches(orig, mapname):
+    """카카오맵 이름이 실거래 신고 이름과 같은 단지인지 (글자가 절반 이상 겹치거나 한쪽이 다른 쪽을 포함).
+    영문은 한글 읽기로도 비교 (2026-12-16 사용자 지적: '(아이엔에스새터)' ↔ 지도 'INS새터아파트')"""
+    return (_close(_name_core(orig), _name_core(mapname))
+            or _close(_name_core(orig, True), _name_core(mapname, True), short_ok=False))
 
 
 def _clean_name(name):
