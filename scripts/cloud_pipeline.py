@@ -18,6 +18,8 @@ import json
 import os
 import re
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 import urllib.error
 import urllib.parse
@@ -309,19 +311,30 @@ def step_refresh():
     ocache = load(STATE / "official_cache.json", {})
     from datetime import datetime, timezone
     n = added = 0
-    for g in targets:
-        if time.time() > deadline:
-            break
+    # 2026-12-17 (사용자: '운영계정이라 한도 넉넉, 최대한 돌리자'): 예전엔 지역을 하나씩 받아 1시간에 약 140곳
+    # → 여러 지역을 동시에 받고(REFRESH_WORKERS), 받은 지역부터 차례로 반영 → 매시간 전국 254곳
+    stop_all = threading.Event()
+
+    def fetch_region(g):
+        if stop_all.is_set() or time.time() > deadline:
+            return g, None, None
         fresh = []
         try:
             for kind in ("매매", "전월세"):
                 for ymd in ymds:
                     fresh += [ct.normalize(row, kind, g) for row in ct.fetch_month(ct.APIS[kind], key, g["code"], ymd)]
-                    time.sleep(0.05)
         except ct.ApiError as e:
-            log(f"[실거래 갱신] {g['sido']} {g['name']}: {str(e)[:80]}")
             if "LIMITED" in str(e) or "429" in str(e):
-                break
+                stop_all.set()
+            return g, None, e
+        return g, fresh, None
+
+    pool = ThreadPoolExecutor(int(os.environ.get("REFRESH_WORKERS", "8")))
+    for g, fresh, err in pool.map(fetch_region, targets):
+        if err:
+            log(f"[실거래 갱신] {g['sido']} {g['name']}: {str(err)[:80]}")
+            continue
+        if fresh is None:
             continue
         old = load(ROOT / "regions" / f"{g['code']}.json", [])
         if not old:
@@ -343,6 +356,7 @@ def step_refresh():
         n += 1
         added += n_new
         checkpoint(f"실거래 갱신 {g['name']}")
+    pool.shutdown(wait=True, cancel_futures=True)
     log(f"[실거래 갱신] 최근 3달({cutoff}~) 다시 받은 지역 {n}곳 / {len(targets)}곳, 새 단지 {added}개")
     return n
 
