@@ -879,11 +879,12 @@ def step_kapt():
     n = skipped = bad_rounds = 0
     try:
         with ThreadPoolExecutor(W) as ex:
-            for i in range(0, len(todo), 60):
+            B = max(60, W * 3)  # 한 묶음 (동시 조회 수가 많으면 묶음도 크게, 느린 응답 하나에 덜 묶이게)
+            for i in range(0, len(todo), B):
                 if time.time() > deadline:
                     break
                 fails = 0
-                for code, e in ex.map(one, todo[i:i + 60]):
+                for code, e in ex.map(one, todo[i:i + B]):
                     if e is None:
                         fails += 1
                         continue
@@ -891,8 +892,8 @@ def step_kapt():
                     n += 1
                 save(KAPT_CACHE, kcache)
                 skipped += fails
-                bad_rounds = bad_rounds + 1 if fails == len(todo[i:i + 60]) else 0
-                if bad_rounds >= 3:  # 60곳씩 세 번 내리 모두 실패 → 서버가 막힌 것, 다음 실행에
+                bad_rounds = bad_rounds + 1 if fails == len(todo[i:i + B]) else 0
+                if bad_rounds >= 3:  # 한 묶음씩 세 번 내리 모두 실패 → 서버가 막힌 것, 다음 실행에
                     log("[K-apt] 공용관리비: 서버 접속이 계속 안 돼 멈춤 - 다음 실행에 이어서")
                     break
     except ki.KaptError as e:

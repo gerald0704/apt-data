@@ -38,7 +38,9 @@ jobs:
           APT_SITE: ${{ github.workspace }}
           KAPT_KEY: ${{ secrets.KAPT_KEY }}
           KAPT_MINUTES: "50"
-          KAPT_WORKERS: "16"      # 접속이 끊긴 단지를 기다리는 동안 다른 단지 조회
+          KAPT_WORKERS: "40"      # 2026-12-17 시험: GitHub에서는 K-apt 응답이 한 번에 30~70초 걸림 → 많이 동시에 기다림
+          KAPT_TIMEOUT: "90"      # 예전 12초라 느린 응답을 '접속 실패'로 끊었음
+          KAPT_NET_TRIES: "2"
           KAPT_RPS: "6"            # 1초 8개면 몇 분간 막힘. PC 조회(kapt_fee_on_pc.py)를 같이 돌릴 땐 4로 (합쳐 6 이하)
         run: python -u scripts/cloud_pipeline.py kapt
 
