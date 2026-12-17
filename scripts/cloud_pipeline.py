@@ -404,15 +404,15 @@ def step_building():
         save(bi.CACHE_FILE, cache)
         retry_file.unlink()
         log(f"[건축물대장] 다시 조회하려고 '못 찾음' 기록 {n}개 지움")
-    # '못 찾음'은 일주일마다 다시 조회 (갓 준공한 단지는 건축물대장이 나중에 올라옴)
+    # '못 찾음'은 매일 다시 조회 (갓 준공한 단지는 건축물대장이 나중에 올라옴. 2026-12-17 일주일 → 매일)
     nf_file = STATE / "building_nf_retry.txt"
     last = nf_file.read_text().strip() if nf_file.exists() else ""
-    if last <= (date.today() - timedelta(days=7)).isoformat():
+    if last < date.today().isoformat():
         drop = [k for k, v in cache.items() if v is None]
         for k in drop:
             del cache[k]
         nf_file.write_text(date.today().isoformat())
-        log(f"[건축물대장] 일주일마다 다시 찾기: '못 찾음' {len(drop)}개")
+        log(f"[건축물대장] 매일 다시 찾기: '못 찾음' {len(drop)}개")
     # 광주·전남(12xxx)은 법정동 코드 연결 전에 '못 찾음'으로 저장된 것이 있어 다시 조회
     for k in [k for k, v in cache.items() if v is None and k.startswith("12")]:
         del cache[k]
@@ -790,9 +790,9 @@ def step_kapt():
     # 2) 주차대수: 건축물대장에 비어 있는 단지만 (기본 정보 서비스의 상세)
     need = [c for c in cs_all if (kcache["match"].get(ck(c)) or {}).get("kaptCode")
             and ("parking" not in kcache["match"][ck(c)]
-                 # 못 받은 단지(갓 준공해 K-apt에 아직 없는 곳 등)는 일주일마다 다시
+                 # 못 받은 단지(갓 준공해 K-apt에 아직 없는 곳 등)는 매일 다시 (2026-12-17 일주일 → 매일)
                  or (kcache["match"][ck(c)]["parking"] is None
-                     and kcache["match"][ck(c)].get("pt", "") <= (date.today() - timedelta(days=7)).isoformat()))
+                     and kcache["match"][ck(c)].get("pt", "") < date.today().isoformat()))
             and not (bcache.get(ck(c)) or {}).get("parking")]  # 건축물대장 기록이 없는 단지도 포함
     n = 0
     try:
@@ -834,13 +834,13 @@ def step_kapt():
         kcache["fee"][code] = fee_entry(kcache["fee"].get(code))
     today = date.today().isoformat()
     # 오늘 아직 확인 안 했고, 가진 자료가 가장 빠른 달보다 오래된 단지만
-    week_ago = (date.today() - timedelta(days=7)).isoformat()
+    week_ago = (date.today() - timedelta(days=1)).isoformat()  # 2026-12-17: 관리비 없는 단지도 매일 다시 (예전 일주일)
     months_long = fee_months(12)
 
     def need(code):
         e = kcache["fee"][code]
         if not e.get("v") and e.get("tried"):
-            # 12달 거슬러 찾아도 없던 단지(lb 표시): 일주일마다 한 번. 예전에 5달만 찾아본 단지는 바로 다시
+            # 12달 거슬러 찾아도 없던 단지(lb 표시): 매일 한 번. 예전에 5달만 찾아본 단지는 바로 다시
             return e["tried"] <= week_ago or not e.get("lb")
         return e.get("tried") != today and (e.get("ym") or "") < months[0]
 
