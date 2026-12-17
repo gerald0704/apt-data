@@ -38,8 +38,8 @@ jobs:
           APT_SITE: ${{ github.workspace }}
           KAPT_KEY: ${{ secrets.KAPT_KEY }}
           KAPT_MINUTES: "50"
-          KAPT_WORKERS: "8"
-          KAPT_RPS: "4"            # 1초 8개면 몇 분간 막힘. PC 조회(kapt_fee_on_pc.py)와 합쳐 6 이하로
+          KAPT_WORKERS: "16"      # 접속이 끊긴 단지를 기다리는 동안 다른 단지 조회
+          KAPT_RPS: "6"            # 1초 8개면 몇 분간 막힘. PC 조회(kapt_fee_on_pc.py)를 같이 돌릴 땐 4로 (합쳐 6 이하)
         run: python -u scripts/cloud_pipeline.py kapt
 
       - name: 결과 올리기

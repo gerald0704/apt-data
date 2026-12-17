@@ -57,6 +57,8 @@ def _pace():
 
 # 이 시각(time.time())이 지나면 더 기다리지 않고 바로 실패로 (작업이 시간 제한에 걸려 강제로 끊기면 받은 자료도 못 올림)
 DEADLINE = [None]
+NET_TRIES = int(os.environ.get("KAPT_NET_TRIES", "3"))      # 접속 끊김 때 시도 횟수
+NET_TIMEOUT = int(os.environ.get("KAPT_TIMEOUT", "12"))      # 응답 기다리는 초
 
 
 def call(op, key, params):
@@ -70,7 +72,7 @@ def call(op, key, params):
             raise KaptError("작업 시간 끝")
         _pace()
         try:
-            with urllib.request.urlopen(url, timeout=20) as r:
+            with urllib.request.urlopen(url, timeout=NET_TIMEOUT) as r:
                 text = r.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as e:
             text = e.read().decode("utf-8", errors="replace")
@@ -80,10 +82,12 @@ def call(op, key, params):
             if e.code in (502, 503, 504) and i < 7:
                 time.sleep(2 + i * 3)
                 continue
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:  # 접속 지연·끊김 → 다시
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:  # 접속 지연·끊김 → 두 번만 다시
+            # (2026-12-17: GitHub 서버에서는 K-apt 접속이 자주 끊겨, 오래 기다리며 다시 하면 1시간에 140곳밖에 못 했음
+            #  → 빨리 포기하고 그 단지는 다음 실행에 다시. 다른 단지들은 그동안 계속 조회)
             text = f"NETWORK {e}"
-            if i < 7:
-                time.sleep(2 + i * 3)
+            if i < NET_TRIES - 1:
+                time.sleep(1 + i * 2)
                 continue
             raise KaptError(f"접속 실패: {e}")
         if "PER_SECOND" in text and i < 7:
