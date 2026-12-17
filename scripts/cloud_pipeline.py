@@ -536,6 +536,9 @@ def step_building():
     return n
 
 
+PROBE_PNU = "1168010600103160000"  # 강남구 대치동 316 은마아파트 (올해 공시가격이 나왔는지 확인용)
+
+
 def step_official():
     deadline = time.time() + minutes("OFFICIAL_MINUTES", 90)
     key = op.KEY_FILE.read_text(encoding="utf-8").strip()
@@ -543,6 +546,15 @@ def step_official():
         log("[공시가격] 건너뜀 (VWORLD_KEY 없음)")
         return 0
     year = date.today().year
+    # 공시가격은 해마다 4월 말에 나옴 → 올해 것이 아직 없으면(은마아파트로 확인) 헛조회하지 않고 끝냄
+    # (예전엔 1~4월에 돌리면 단지마다 '없음'으로 저장돼서, 정작 발표 뒤에 다시 조회하지 않았음)
+    try:
+        if not op.fetch_all(key, PROBE_PNU, year):
+            log(f"[공시가격] {year}년 공시가격 아직 안 나옴 - 다음 달 다시 확인 (지금은 {year - 1}년 값 사용)")
+            return 0
+    except op.StopAll as e:
+        log(f"[공시가격] 중단: {e}")
+        return 0
     codes = bi.dong_codes()
     cache = load(op.CACHE, {})
     ck = lambda c: f"{c['sggCode']}|{c['dong']}|{c.get('jibun', '')}|{year}"
