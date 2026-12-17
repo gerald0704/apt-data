@@ -20,7 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-BASE = "https://apis.data.go.kr/1613000"
+BASE = os.environ.get("KAPT_BASE", "https://apis.data.go.kr/1613000")  # 2026-12-17: GitHub에서 https 접속이 자주 끊겨 http 시험용
 LIST_OP = "AptListService4/getLegaldongAptList4"
 BASS_OP = "AptBasisInfoServiceV5/getAphusBassInfoV5"
 DTL_OP = "AptBasisInfoServiceV5/getAphusDtlInfoV5"
